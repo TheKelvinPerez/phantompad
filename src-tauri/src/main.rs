@@ -211,7 +211,9 @@ fn build_pad(app: &AppHandle) -> tauri::Result<()> {
             )
             .add_style_mask(StyleMask::empty().nonactivating_panel().resizable())
             .with_window(|window| {
+                // Panel transparency alone does not clear the WKWebView background.
                 window
+                    .transparent(true)
                     .visible(false)
                     .focused(false)
                     .decorations(false)
