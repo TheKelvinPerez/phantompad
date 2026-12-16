@@ -1,0 +1,29 @@
+{
+  "productName": "PhantomPad",
+  "version": "0.2.0",
+  "identifier": "dev.kelvinperez.phantompad",
+  "build": {
+    "frontendDist": "../renderer"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "../assets/icon.png",
+      "../assets/PhantomPad.icns"
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

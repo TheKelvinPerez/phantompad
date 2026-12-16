@@ -4,7 +4,7 @@
 
 # PhantomPad
 
-A transparent Markdown notepad that stays above your work and follows you across
+A transparent Markdown notepad built with Tauri. It stays above your work and follows you across
 macOS workspaces, including AeroSpace. Keep a thought, a checklist, or a reference
 close by without switching away from what you are doing.
 
@@ -24,6 +24,7 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 
 - Transparent, always-on-top editor with adjustable opacity.
 - A macOS panel that follows workspace changes without taking over the active app.
+- Switch between Markdown source and a rendered preview from the top bar.
 - Open and save Markdown or plain text files, including files in an Obsidian vault.
 - Autosave every two seconds after a file has a saved location.
 - Save, discard, and cancel protection before opening, creating, or quitting a note.
@@ -31,7 +32,8 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 - Native system sans serif typography and a dedicated app icon.
 - Launch from Vicinae or another macOS application launcher.
 
-The editor works with Markdown source text. It does not render a Markdown preview.
+Preview renders headings, lists, task lists, tables, quotes, and code blocks.
+Click Edit to return to the source at the original selection. Files stay in Markdown.
 
 ## Install on macOS
 
@@ -59,18 +61,11 @@ replacing its application bundle.
 | Quit with unsaved-change protection | Command + Q |
 | Hide from the editor | Escape |
 
-For a different global toggle when running from source:
-
-```bash
-PHANTOMPAD_HOTKEY="Alt+P" npm start
-```
-
 ## Build from source
 
-You need Node.js 26 or later. On macOS, the small native bridge also requires
-Xcode Command Line Tools and Python.
+On macOS, install Rust, Node.js, and Xcode Command Line Tools.
 
-```bash
+```sh
 git clone https://github.com/TheKelvinPerez/phantompad.git
 cd phantompad
 npm ci
@@ -79,35 +74,21 @@ npm run check
 npm start
 ```
 
-Create a macOS application and ZIP for the current Mac's architecture:
-
-```bash
-npm run package:mac
-```
-
-Packaging rebuilds the native bridge, creates all icon sizes, bundles the app,
-and verifies its local signature. Outputs are written to `dist/`.
+Build a macOS application bundle with `npm run package:mac`. The app is written to
+`src-tauri/target/release/bundle/macos/`.
 
 ## AeroSpace and platform support
 
-On macOS, Electron's `type: 'panel'` creates an `ElectronNSPanel`. A small
-Node-API bridge marks it as an accessibility overlay so AeroSpace leaves it
-outside its managed window tree. It does not need a floating-follow script.
-The editor and custom controls remain accessible.
-
-This behavior was verified with AeroSpace 0.21.3-Beta. Recheck it after an
-AeroSpace upgrade because its window-detection heuristics can change.
-Native full-screen behavior has not been validated.
-
-Windows and Linux use Electron's fallback always-on-top behavior. Those
-platforms have not been tested, and macOS panel behavior is not promised there.
+On macOS, PhantomPad uses a nonactivating AppKit panel via Tauri's NSPanel
+integration. The panel joins Spaces and exposes an accessibility subrole that
+AeroSpace leaves outside its layout. Windows and Linux use a standard
+always-on-top window and have not been validated.
 
 ## Your files and preferences
 
-Notes stay in the files you choose. Unsaved notes remain in memory and are not
-recovered after a crash. Theme, opacity, and window bounds are stored locally
-under `~/Library/Application Support/phantompad` on macOS. Source and packaged
-copies share those preferences and should not run simultaneously.
+Notes stay in the files you choose. Open existing notes where they already live.
+Unsaved notes remain in memory. The Tauri build stores window geometry and
+appearance preferences in its own local storage.
 
 PhantomPad has no account requirement, telemetry, or automatic update service.
 Update by installing a newer release.

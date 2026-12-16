@@ -1,21 +1,16 @@
 {
   "name": "phantompad",
-  "version": "0.1.1",
-  "description": "PhantomPad - a transparent markdown overlay pad that follows you across workspaces",
-  "main": "main.js",
+  "version": "0.2.0",
+  "description": "A transparent Markdown notepad with a rendered preview",
   "license": "MIT",
   "scripts": {
-    "start": "node scripts/start.js",
+    "start": "tauri dev",
     "test": "node --test tests/*.test.js",
-    "check": "node --check main.js && node --check preload.js && node --check renderer/renderer.js && node --check window-bounds.js && node --check scripts/start.js && node --check scripts/build-native.js && node --check scripts/make-icon.js && node --check scripts/package-mac.js",
-    "install": "node scripts/build-native.js",
-    "build": "node scripts/build-native.js",
-    "package:mac": "node scripts/package-mac.js"
+    "check": "node --check renderer/tauri.js && node --check renderer/renderer.js && cargo fmt --manifest-path src-tauri/Cargo.toml --check",
+    "package:mac": "tauri build --bundles app"
   },
   "devDependencies": {
-    "@electron/packager": "20.3.0",
-    "electron": "45.3.2",
-    "node-gyp": "13.1.0"
+    "@tauri-apps/cli": "2.13.1"
   },
   "productName": "PhantomPad",
   "author": "Kelvin Perez",

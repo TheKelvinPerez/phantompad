@@ -10,9 +10,15 @@ let dimWhenUnfocused = true;
 let isWindowFocused = document.hasFocus();
 let pendingSave = null;
 let changingFile = false;
+let isPreview = false;
+let previewRender = 0;
+let editorScroll = 0;
 
 // DOM
 const editor = document.getElementById('editor');
+const preview = document.getElementById('preview');
+const editModeBtn = document.getElementById('edit-mode-btn');
+const previewModeBtn = document.getElementById('preview-mode-btn');
 const opacitySlider = document.getElementById('opacity-slider');
 const opacityValue = document.getElementById('opacity-value');
 const dimToggle = document.getElementById('dim-toggle');
@@ -118,10 +124,58 @@ function fileName(filePath) {
 function updateStatus() {
   statusFile.textContent = hasUnsavedChanges ? `${fileName(currentFilePath)} •` : fileName(currentFilePath);
   const text = editor.value;
+  if (isPreview) void refreshPreview();
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   const lines = text ? text.split('\n').length : 0;
   statusMeta.textContent = `${words} words · ${lines} lines`;
 }
+
+async function refreshPreview() {
+  const render = ++previewRender;
+  if (!editor.value.trim()) {
+    preview.textContent = 'Start writing in Edit to see a preview.';
+    return;
+  }
+  try {
+    const html = await window.padAPI.renderMarkdown(editor.value);
+    if (render === previewRender) preview.innerHTML = html;
+  } catch {
+    if (render === previewRender) preview.textContent = 'Could not render this note.';
+  }
+}
+
+editModeBtn.addEventListener('click', () => {
+  if (!isPreview) return;
+  isPreview = false;
+  preview.hidden = true;
+  editor.hidden = false;
+  previewModeBtn.setAttribute('aria-pressed', 'false');
+  editModeBtn.setAttribute('aria-pressed', 'true');
+  editor.focus({ preventScroll: true });
+  editor.scrollTop = editorScroll;
+});
+
+previewModeBtn.addEventListener('click', async () => {
+  if (isPreview) return;
+  isPreview = true;
+  editorScroll = editor.scrollTop;
+  editor.hidden = true;
+  preview.hidden = false;
+  previewModeBtn.setAttribute('aria-pressed', 'true');
+  editModeBtn.setAttribute('aria-pressed', 'false');
+  await refreshPreview();
+});
+
+preview.addEventListener('click', async event => {
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  event.preventDefault();
+  try {
+    await window.padAPI.openLink(link.getAttribute('href'));
+  } catch (error) {
+    await window.padAPI.showError(`Could not open the link: ${error.message ?? error}`);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Files
@@ -149,13 +203,14 @@ async function openFile() {
     const result = await window.padAPI.openFile();
     if (result) {
       editor.value = result.content;
+      editorScroll = preview.scrollTop = 0;
       currentFilePath = result.filePath;
       hasUnsavedChanges = false;
       startAutoSave();
       updateStatus();
     }
   } catch (error) {
-    await window.padAPI.showError(`Could not open the file: ${error.message}`);
+    await window.padAPI.showError(`Could not open the file: ${error.message ?? error}`);
   } finally {
     changingFile = false;
     dropdownMenu.classList.remove('show');
@@ -176,7 +231,7 @@ function saveFile() {
       return true;
     } catch (error) {
       stopAutoSave();
-      await window.padAPI.showError(`Could not save the file: ${error.message}. Your changes are still in the editor. Try Save again.`);
+      await window.padAPI.showError(`Could not save the file: ${error.message ?? error}. Your changes are still in the editor. Try Save again.`);
       return false;
     } finally {
       pendingSave = null;
@@ -191,11 +246,13 @@ async function newFile() {
   try {
     if (!await confirmReplace()) return;
     editor.value = '';
+    editorScroll = preview.scrollTop = 0;
     currentFilePath = null;
     hasUnsavedChanges = false;
     stopAutoSave();
     updateStatus();
-    editor.focus();
+    if (isPreview) editModeBtn.click();
+    else editor.focus();
   } finally {
     changingFile = false;
     dropdownMenu.classList.remove('show');
@@ -252,6 +309,35 @@ hideBtn.addEventListener('click', () => {
 // Keyboard shortcuts
 // ---------------------------------------------------------------------------
 
+editor.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  e.preventDefault();
+  // The webview's editing command preserves selection replacement and undo history.
+  if (!e.shiftKey) {
+    document.execCommand('insertText', false, '\t');
+    return;
+  }
+  const { value, selectionStart: start, selectionEnd: end, selectionDirection: direction } = editor;
+  const lineStart = start === 0 ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+  const lastSelected = end > start ? end - 1 : end;
+  const nextBreak = value.indexOf('\n', lastSelected);
+  const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+  let removed = 0;
+  let firstRemoved = 0;
+  const replacement = value.slice(lineStart, lineEnd).split('\n').map((line, index) => {
+    const indent = line.match(/^(\t| {1,4})/);
+    const count = indent ? indent[0].length : 0;
+    if (index === 0) firstRemoved = count;
+    removed += count;
+    return line.slice(count);
+  }).join('\n');
+  if (!removed) return;
+  editor.setSelectionRange(lineStart, lineEnd);
+  document.execCommand('insertText', false, replacement);
+  editor.setSelectionRange(Math.max(lineStart, start - firstRemoved), Math.max(lineStart, end - removed), direction);
+
+});
+
 document.addEventListener('keydown', async (e) => {
   // Cmd+O / Ctrl+O - Open
   if ((e.metaKey || e.ctrlKey) && e.key === 'o') {
@@ -271,7 +357,7 @@ document.addEventListener('keydown', async (e) => {
   // Cmd+Q / Ctrl+Q - Quit with guard
   if ((e.metaKey || e.ctrlKey) && e.key === 'q') {
     e.preventDefault();
-    window.padAPI.quitApp();
+    await requestQuit();
   }
   // Esc - hide the pad
   if (e.key === 'Escape') {
@@ -283,10 +369,17 @@ document.addEventListener('keydown', async (e) => {
 // Quit guard handshake
 // ---------------------------------------------------------------------------
 
-window.padAPI.getEditorState(async () => {
-  if (pendingSave) await pendingSave;
-  window.padAPI.sendEditorState(hasUnsavedChanges, currentFilePath, editor.value);
-});
+async function requestQuit() {
+  if (changingFile) return;
+  changingFile = true;
+  try {
+    if (await confirmReplace()) await window.padAPI.quitApp();
+  } finally {
+    changingFile = false;
+  }
+}
+
+window.padAPI.onQuitRequest(requestQuit);
 
 // ---------------------------------------------------------------------------
 // Init

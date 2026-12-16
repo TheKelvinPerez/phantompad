@@ -9,3 +9,6 @@ dist/
 .env.*
 !.env.example
 .t3/
+
+/src-tauri/target/
+/src-tauri/gen/

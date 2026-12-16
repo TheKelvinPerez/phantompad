@@ -1,0 +1,342 @@
+use std::{fs, path::PathBuf, sync::Mutex};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
+
+const PAD: &str = "pad";
+const SHORTCUT: &str = "Control+Alt+Shift+P";
+
+#[derive(Default)]
+struct SelectedFile(Mutex<Option<PathBuf>>);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Note {
+    file_path: PathBuf,
+    content: String,
+}
+
+#[tauri::command]
+async fn open_file(
+    window: WebviewWindow,
+    selected: State<'_, SelectedFile>,
+) -> Result<Option<Note>, String> {
+    let Some(path) = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Notes", &["md", "markdown", "txt"])
+        .add_filter("All Files", &["*"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let file_path = path.into_path().map_err(|error| error.to_string())?;
+    let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
+    *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
+    Ok(Some(Note { file_path, content }))
+}
+
+#[tauri::command]
+async fn save_file(
+    window: WebviewWindow,
+    selected: State<'_, SelectedFile>,
+    file_path: Option<PathBuf>,
+    content: String,
+) -> Result<Option<PathBuf>, String> {
+    let path = match file_path {
+        Some(path) => {
+            if selected
+                .0
+                .lock()
+                .map_err(|error| error.to_string())?
+                .as_ref()
+                != Some(&path)
+            {
+                return Err("Open this file from PhantomPad before saving to it.".into());
+            }
+            path
+        }
+        None => {
+            let Some(path) = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_file_name("Untitled.md")
+                .add_filter("Markdown", &["md", "markdown"])
+                .add_filter("Plain Text", &["txt"])
+                .blocking_save_file()
+            else {
+                return Ok(None);
+            };
+            path.into_path().map_err(|error| error.to_string())?
+        }
+    };
+    fs::write(&path, content).map_err(|error| error.to_string())?;
+    *selected.0.lock().map_err(|error| error.to_string())? = Some(path.clone());
+    Ok(Some(path))
+}
+
+#[tauri::command]
+async fn confirm_unsaved(app: AppHandle) -> &'static str {
+    match app
+        .dialog()
+        .message("Save your changes before leaving this note?")
+        .title("Unsaved Changes")
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            "Save".into(),
+            "Discard Changes".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show_with_result()
+    {
+        MessageDialogResult::Yes => "save",
+        MessageDialogResult::No => "discard",
+        MessageDialogResult::Custom(label) if label == "Save" => "save",
+        MessageDialogResult::Custom(label) if label == "Discard Changes" => "discard",
+        _ => "cancel",
+    }
+}
+
+#[tauri::command]
+async fn show_error(app: AppHandle, message: String) {
+    app.dialog()
+        .message(message)
+        .kind(MessageDialogKind::Error)
+        .blocking_show();
+}
+
+#[tauri::command]
+fn render_markdown(source: &str) -> String {
+    use pulldown_cmark::{html, Event, Options, Parser};
+
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let events = Parser::new_ext(source, options).map(|event| match event {
+        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
+        event => event,
+    });
+    let mut output = String::new();
+    html::push_html(&mut output, events);
+    ammonia::Builder::default()
+        .rm_tags(&["img"])
+        .add_tags(&["input"])
+        .add_tag_attributes("input", &["type", "checked", "disabled"])
+        .url_schemes(["http", "https"].into_iter().collect())
+        .clean(&output)
+        .to_string()
+}
+
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|error| error.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Ok(());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn hide_window(window: WebviewWindow) -> tauri::Result<()> {
+    window.hide()
+}
+
+#[tauri::command]
+fn minimize_window(window: WebviewWindow) -> tauri::Result<()> {
+    window.minimize()
+}
+
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[cfg(target_os = "macos")]
+tauri_nspanel::tauri_panel! {
+    panel!(PhantomPanel {
+        config: {
+            can_become_key_window: true,
+            can_become_main_window: false
+        }
+    })
+}
+
+fn show_pad(app: &AppHandle, focus: bool) {
+    if let Some(window) = app.get_webview_window(PAD) {
+        let _ = window.unminimize();
+
+        #[cfg(target_os = "macos")]
+        {
+            use tauri_nspanel::ManagerExt;
+            if let Ok(panel) = app.get_webview_panel(PAD) {
+                if focus {
+                    panel.show_and_make_key();
+                } else {
+                    panel.show();
+                }
+                return;
+            }
+        }
+
+        let _ = window.show();
+        if focus {
+            let _ = window.set_focus();
+        }
+    }
+}
+
+fn build_pad(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSAccessibility, NSAccessibilityUnknownSubrole};
+        use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask};
+
+        let panel = PanelBuilder::<_, PhantomPanel>::new(app, PAD)
+            .title("PhantomPad")
+            .size(tauri::Size::Logical(tauri::LogicalSize::new(420.0, 720.0)))
+            .level(PanelLevel::ScreenSaver)
+            .hides_on_deactivate(false)
+            .transparent(true)
+            .has_shadow(false)
+            .collection_behavior(
+                CollectionBehavior::new()
+                    .can_join_all_spaces()
+                    .full_screen_auxiliary()
+                    .stationary(),
+            )
+            .add_style_mask(StyleMask::empty().nonactivating_panel().resizable())
+            .with_window(|window| {
+                window
+                    .visible(false)
+                    .focused(false)
+                    .decorations(false)
+                    .min_inner_size(280.0, 240.0)
+                    .skip_taskbar(true)
+            })
+            .build()?;
+
+        // AeroSpace tiles AXStandardWindow even when the panel joins all Spaces.
+        unsafe {
+            panel
+                .as_panel()
+                .setAccessibilitySubrole(Some(NSAccessibilityUnknownSubrole));
+            panel.as_panel().setAccessibilityCloseButton(None);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    tauri::WebviewWindowBuilder::new(app, PAD, tauri::WebviewUrl::default())
+        .title("PhantomPad")
+        .inner_size(420.0, 720.0)
+        .min_inner_size(280.0, 240.0)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()?;
+
+    Ok(())
+}
+
+fn main() {
+    use tauri_plugin_window_state::StateFlags;
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_pad(app, true)
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    if let Some(window) = app.get_webview_window(PAD) {
+                        if window.is_visible().unwrap_or(false)
+                            && !window.is_minimized().unwrap_or(false)
+                        {
+                            let _ = window.hide();
+                        } else {
+                            show_pad(app, true);
+                        }
+                    }
+                })
+                .build(),
+        )
+        .manage(SelectedFile::default())
+        .invoke_handler(tauri::generate_handler![
+            open_file,
+            save_file,
+            confirm_unsaved,
+            show_error,
+            render_markdown,
+            open_link,
+            hide_window,
+            minimize_window,
+            exit_app
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            build_pad(app.handle())?;
+            show_pad(app.handle(), false);
+            if let Err(error) = app.global_shortcut().register(SHORTCUT) {
+                eprintln!("Could not register PhantomPad shortcut: {error}");
+            }
+            Ok(())
+        });
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+
+    builder
+        .build(tauri::generate_context!())
+        .expect("could not start PhantomPad")
+        .run(|app, event| match event {
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => {
+                api.prevent_exit();
+                let _ = app.emit_to(PAD, "request-quit", ());
+            }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => show_pad(app, true),
+            _ => {}
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_markdown;
+
+    #[test]
+    fn preview_renders_markdown_without_active_content() {
+        let preview = render_markdown(
+            "# Draft\n\n- [x] Saved\n\n<iframe src=\"https://example.com\"></iframe>\n\n[unsafe](javascript:alert(1))\n\n[safe](https://example.com)",
+        );
+        assert!(preview.contains("<h1>Draft</h1>"));
+        assert!(preview.contains("type=\"checkbox\""));
+        assert!(preview.contains("checked="));
+        assert!(!preview.contains("<iframe"));
+        assert!(!preview.contains("href=\"javascript:"));
+        assert!(preview.contains("href=\"https://example.com\""));
+    }
+}

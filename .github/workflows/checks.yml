@@ -16,3 +16,4 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run check
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
