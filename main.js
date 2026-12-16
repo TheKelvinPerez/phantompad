@@ -86,6 +86,7 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.webContents.on('render-process-gone', () => mainWindow.hide());
 
   // Closing the pad hides it, panel style. Quit happens via Cmd+Q or the dock.
   mainWindow.on('close', (event) => {
@@ -100,17 +101,21 @@ function createWindow() {
   mainWindow.on('resized', saveWindowState);
 }
 
+function showPad() {
+  if (mainWindow.webContents.isCrashed()) {
+    mainWindow.webContents.reload();
+  }
+  mainWindow.restore();
+  mainWindow.show();
+}
+
 function togglePad() {
   if (!mainWindow) return;
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore();
-    mainWindow.show();
-  } else if (mainWindow.isVisible()) {
+  if (!mainWindow.isMinimized() && mainWindow.isVisible()) {
     saveWindowState();
     mainWindow.hide();
   } else {
-    mainWindow.restore();
-    mainWindow.show();
+    showPad();
   }
 }
 
@@ -119,22 +124,31 @@ function togglePad() {
 // ---------------------------------------------------------------------------
 
 function readEditorState() {
+  const editor = mainWindow.webContents;
+  if (editor.isCrashed()) return Promise.resolve(null);
+
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timeout);
       ipcMain.removeListener('editor-state-response', onResponse);
+      editor.removeListener('render-process-gone', onGone);
     };
     const onResponse = (event, hasChanges, filePath, content) => {
-      if (event.sender !== mainWindow.webContents) return;
+      if (event.sender !== editor) return;
       cleanup();
       resolve({ hasChanges, filePath, content });
+    };
+    const onGone = () => {
+      cleanup();
+      resolve(null);
     };
     const timeout = setTimeout(() => {
       cleanup();
       reject(new Error('The editor is not responding. Your note has been kept open.'));
     }, 3000);
     ipcMain.on('editor-state-response', onResponse);
-    mainWindow.webContents.send('get-editor-state');
+    editor.once('render-process-gone', onGone);
+    editor.send('get-editor-state');
   });
 }
 
@@ -144,8 +158,9 @@ function handleQuitAttempt() {
   quitAttempt = (async () => {
     try {
       if (mainWindow) {
-        const { hasChanges, filePath, content } = await readEditorState();
-        if (hasChanges) {
+        const editorState = await readEditorState();
+        if (editorState?.hasChanges) {
+          const { filePath, content } = editorState;
           const choice = await dialog.showMessageBox(mainWindow, {
             type: 'question',
             buttons: ['Save and Quit', 'Quit Without Saving', 'Cancel'],
@@ -198,9 +213,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      mainWindow.show();
-    }
+    if (mainWindow) showPad();
   });
 
   app.whenReady().then(() => {
@@ -226,8 +239,7 @@ if (!gotLock) {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
       } else if (mainWindow) {
-        mainWindow.restore();
-        mainWindow.show();
+        showPad();
       }
     });
   });
