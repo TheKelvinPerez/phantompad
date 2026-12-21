@@ -13,6 +13,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 const PAD: &str = "pad";
+const ARCHIVE: &str = ".archive";
 const SHORTCUT: &str = "Control+Alt+Shift+P";
 
 #[derive(Default)]
@@ -70,10 +71,18 @@ struct LibraryNote {
 }
 
 #[tauri::command]
-async fn list_notes(app: AppHandle) -> Result<Library, String> {
+async fn list_notes(app: AppHandle, archived: bool) -> Result<Library, String> {
     let folder = notes_folder(&app)?;
+    let root = if archived {
+        folder.join(ARCHIVE)
+    } else {
+        folder.clone()
+    };
     let mut notes = Vec::new();
-    let mut folders = vec![folder.clone()];
+    let mut folders = vec![root.clone()];
+    if archived && !root.is_dir() {
+        folders.clear();
+    }
     while let Some(directory) = folders.pop() {
         for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
@@ -107,7 +116,7 @@ async fn list_notes(app: AppHandle) -> Result<Library, String> {
                     .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                     .map(|duration| duration.as_secs());
                 notes.push(LibraryNote {
-                    path: path.strip_prefix(&folder).unwrap().to_owned(),
+                    path: path.strip_prefix(&root).unwrap().to_owned(),
                     excerpt,
                     modified,
                 });
@@ -120,6 +129,56 @@ async fn list_notes(app: AppHandle) -> Result<Library, String> {
             .then_with(|| a.path.cmp(&b.path))
     });
     Ok(Library { folder, notes })
+}
+
+#[tauri::command]
+async fn set_archived(
+    app: AppHandle,
+    relative_path: PathBuf,
+    archived: bool,
+) -> Result<(), String> {
+    use std::path::Component;
+    if !relative_path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+        || !is_note(&relative_path)
+    {
+        return Err("Choose a note from your notes folder.".into());
+    }
+    let folder = notes_folder(&app)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let (from, to) = if archived {
+        (folder.clone(), folder.join(ARCHIVE))
+    } else {
+        (folder.join(ARCHIVE), folder.clone())
+    };
+    let source = from
+        .join(&relative_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !source.starts_with(&from.canonicalize().map_err(|error| error.to_string())?)
+        || !source.is_file()
+    {
+        return Err("Choose a note from your notes folder.".into());
+    }
+    let mut target = to.join(&relative_path);
+    let stem = target
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let extension = target
+        .extension()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for copy in 2.. {
+        if !target.exists() {
+            break;
+        }
+        target.set_file_name(format!("{stem} ({copy}).{extension}"));
+    }
+    fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
+    fs::rename(source, target).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -487,6 +546,7 @@ fn main() {
         .manage(SelectedFile::default())
         .invoke_handler(tauri::generate_handler![
             list_notes,
+            set_archived,
             choose_notes_folder,
             open_note,
             open_file,

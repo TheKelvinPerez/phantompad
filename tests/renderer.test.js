@@ -250,3 +250,27 @@ test('first save suggests the heading and uses the selected Notes folder', async
     'Work/Project notes.md']]);
   assert.match(h.element('status-file').textContent, /Saved/);
 });
+
+test('right-click archives a note and the Archive view restores it', async () => {
+  const moves = [];
+  const h = setup({
+    listNotes: async archived => ({
+      folder: '/notes',
+      notes: [{ path: archived ? 'Old.md' : 'Work/Ideas.md', excerpt: '', modified: null }]
+    }),
+    setArchived: async (...args) => moves.push(args)
+  });
+  const rowMenu = () => h.element('note-list').children
+    .map(item => item.children[0]).find(button => button?.handlers.contextmenu);
+  await new Promise(resolve => setImmediate(resolve));
+  rowMenu().handlers.contextmenu({ preventDefault() {}, clientX: 10, clientY: 10 });
+  assert.equal(h.element('note-menu-action').textContent, 'Archive');
+  await h.element('note-menu-action').handlers.click();
+
+  await h.element('view-archive-btn').handlers.click();
+  assert.equal(h.element('folder-btn').textContent, 'Archive');
+  rowMenu().handlers.contextmenu({ preventDefault() {}, clientX: 10, clientY: 10 });
+  assert.equal(h.element('note-menu-action').textContent, 'Restore to Notes');
+  await h.element('note-menu-action').handlers.click();
+  assert.deepEqual(moves, [['Work/Ideas.md', true], ['Old.md', false]]);
+});

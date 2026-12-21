@@ -1,7 +1,8 @@
 const { invoke } = window.__TAURI__.core;
 
 window.padAPI = {
-  listNotes: () => invoke('list_notes'),
+  listNotes: archived => invoke('list_notes', { archived }),
+  setArchived: (relativePath, archived) => invoke('set_archived', { relativePath, archived }),
   chooseNotesFolder: () => invoke('choose_notes_folder'),
   openNote: relativePath => invoke('open_note', { relativePath }),
   openFile: () => invoke('open_file'),

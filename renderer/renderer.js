@@ -19,10 +19,15 @@ let editorScroll = 0;
 const library = document.getElementById('library');
 const allNotesBtn = document.getElementById('all-notes-btn');
 const folderBtn = document.getElementById('folder-btn');
+const notesMenu = document.getElementById('notes-menu');
+const noteMenu = document.getElementById('note-menu');
+const noteMenuAction = document.getElementById('note-menu-action');
+const libraryActions = document.getElementById('library-actions');
 const noteList = document.getElementById('note-list');
 const search = document.getElementById('note-search');
 const folderFilters = document.getElementById('folder-filters');
 let libraryNotes = [];
+let libraryView = 'notes';
 let activeFolder = '';
 let visibleNotes = [];
 let libraryError = '';
@@ -381,14 +386,24 @@ function renderNotes() {
       folder.textContent = note.path.slice(0, note.path.lastIndexOf('/'));
       button.append(folder);
     }
-    button.addEventListener('click', () => openFile(() => window.padAPI.openNote(note.path)));
+    button.addEventListener('click', event => {
+      if (libraryView === 'notes') return openFile(() => window.padAPI.openNote(note.path));
+      event.stopPropagation();
+      const box = button.getBoundingClientRect();
+      showNoteMenu(event.detail ? event.clientX : box.left + 24, event.detail ? event.clientY : box.bottom, note);
+    });
+    button.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      showNoteMenu(event.clientX, event.clientY, note);
+    });
     item.append(button);
     noteList.append(item);
     visibleNotes.push(button);
   }
 
   libraryMessage.textContent = visibleNotes.length ? ''
-    : query ? 'No matching notes.' : 'No notes here yet.';
+    : query ? 'No matching notes.'
+      : libraryView === 'archive' ? 'Nothing archived yet.' : 'No notes here yet.';
 }
 
 async function refreshLibrary() {
@@ -399,9 +414,9 @@ async function refreshLibrary() {
   libraryError = '';
   libraryMessage.textContent = 'Loading notes…';
   try {
-    const { folder, notes } = await window.padAPI.listNotes();
+    const { folder, notes } = await window.padAPI.listNotes(libraryView === 'archive');
     if (load !== libraryLoad) return;
-    folderBtn.title = `Choose notes folder (currently ${folder})`;
+    folderBtn.title = `Notes folder: ${folder}`;
     libraryNotes = notes;
     const folders = new Map([['', notes.length]]);
     for (const { path } of notes) {
@@ -455,7 +470,12 @@ library.addEventListener('keydown', event => {
 });
 
 function showLibrary(show) {
+  if (!show) {
+    libraryView = 'notes';
+    folderBtn.textContent = 'Notes';
+  }
   library.hidden = !show;
+  libraryActions.hidden = libraryView === 'archive';
   saveBtn.disabled = show;
   folderBtn.hidden = !show;
   if (show) externalNote.hidden = true;
@@ -619,7 +639,56 @@ allNotesBtn.addEventListener('click', async () => {
     changingFile = false;
   }
 });
-folderBtn.addEventListener('click', async () => {
+function closeLibraryMenus() {
+  notesMenu.classList.remove('show');
+  noteMenu.classList.remove('show');
+  folderBtn.setAttribute('aria-expanded', 'false');
+}
+
+let menuNote = null;
+function showNoteMenu(x, y, note) {
+  closeLibraryMenus();
+  menuNote = note;
+  noteMenuAction.textContent = libraryView === 'archive' ? 'Restore to Notes' : 'Archive';
+  noteMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 184))}px`;
+  noteMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 56))}px`;
+  noteMenu.classList.add('show');
+  noteMenuAction.focus();
+}
+
+noteMenuAction.addEventListener('click', async () => {
+  const note = menuNote;
+  closeLibraryMenus();
+  try {
+    await window.padAPI.setArchived(note.path, libraryView === 'notes');
+    await refreshLibrary();
+  } catch (error) {
+    await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
+  }
+});
+
+folderBtn.addEventListener('click', event => {
+  event.stopPropagation();
+  const open = !notesMenu.classList.contains('show');
+  closeLibraryMenus();
+  notesMenu.classList.toggle('show', open);
+  folderBtn.setAttribute('aria-expanded', String(open));
+});
+
+async function showLibraryView(view) {
+  closeLibraryMenus();
+  libraryView = view;
+  folderBtn.textContent = view === 'archive' ? 'Archive' : 'Notes';
+  libraryActions.hidden = view === 'archive';
+  activeFolder = '';
+  search.value = '';
+  await refreshLibrary();
+}
+document.getElementById('view-notes-btn').addEventListener('click', () => showLibraryView('notes'));
+document.getElementById('view-archive-btn').addEventListener('click', () => showLibraryView('archive'));
+
+document.getElementById('change-folder-btn').addEventListener('click', async () => {
+  closeLibraryMenus();
   if (changingFile) return;
   changingFile = true;
   try {
@@ -632,6 +701,10 @@ folderBtn.addEventListener('click', async () => {
   } finally {
     changingFile = false;
   }
+});
+document.addEventListener('click', closeLibraryMenus);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeLibraryMenus();
 });
 saveBtn.addEventListener('click', async () => {
   if (library.hidden && !changingFile) await saveFile();
@@ -678,6 +751,7 @@ for (const id of [
 
 menuBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  closeLibraryMenus();
   menuBtn.setAttribute('aria-expanded', String(dropdownMenu.classList.toggle('show')));
 });
 

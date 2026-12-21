@@ -9,16 +9,21 @@
 <body>
   <div id="app">
     <header id="title-bar" class="title-bar" data-tauri-drag-region>
-      <button id="folder-btn" class="title-button" title="Choose notes folder">Notes</button>
+      <button id="folder-btn" class="title-button" title="Notes" aria-haspopup="menu" aria-expanded="false">Notes</button>
       <button id="all-notes-btn" class="title-button" hidden>‹ Notes</button>
-      <div id="view-switch" hidden class="view-switch" role="group" aria-label="Note view">
+      <div id="view-switch" hidden class="view-switch" data-tauri-drag-region role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
       </div>
-      <div class="window-controls">
+      <div class="window-controls" data-tauri-drag-region>
         <button id="appearance-btn" class="window-btn" title="Appearance" aria-label="Appearance">◐</button>
         <button id="menu-btn" class="window-btn" title="More" aria-label="More" aria-expanded="false">···</button>
         <button id="hide-btn" class="window-btn" title="Hide pad" aria-label="Hide pad">×</button>
+      </div>
+      <div id="notes-menu" class="dropdown-menu notes-menu" role="menu">
+        <button class="menu-button" id="view-notes-btn" role="menuitem">All notes</button>
+        <button class="menu-button" id="view-archive-btn" role="menuitem">Archive</button>
+        <button class="menu-button" id="change-folder-btn" role="menuitem">Change notes folder…</button>
       </div>
       <div id="dropdown-menu" class="dropdown-menu">
         <button class="menu-button" id="new-btn">New note <kbd>⌘N</kbd></button>
@@ -42,11 +47,14 @@
         <p id="library-message" role="status">Loading notes…</p>
         <ul id="note-list" class="note-list"></ul>
       </div>
-      <footer class="library-actions">
+      <footer id="library-actions" class="library-actions">
         <button id="library-new-btn" class="primary">New note <kbd>⌘N</kbd></button>
         <button id="library-open-btn">Open file</button>
       </footer>
     </section>
+    <div id="note-menu" class="dropdown-menu note-menu" role="menu">
+      <button class="menu-button" id="note-menu-action" role="menuitem"></button>
+    </div>
     <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
       <h2 id="appearance-title">Appearance</h2>
       <div class="slider-head">
