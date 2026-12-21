@@ -8,55 +8,119 @@
 </head>
 <body>
   <div id="app">
-    <div id="title-bar" class="title-bar" data-tauri-drag-region>
-      <button id="menu-btn" class="menu-btn" title="Menu">☰</button>
-      <div id="dropdown-menu" class="dropdown-menu">
-        <div class="menu-item">
-          <label for="opacity-slider">Opacity</label>
-          <div class="opacity-control">
-            <input type="range" id="opacity-slider" min="10" max="100" value="85">
-            <span id="opacity-value">85%</span>
-          </div>
-        </div>
-        <div class="menu-item">
-          <label class="checkbox-label">
-            <input type="checkbox" id="dim-toggle" checked>
-            <span>Dim when unfocused</span>
-          </label>
-        </div>
-        <div class="menu-divider"></div>
-        <button class="menu-button" id="theme-toggle-btn">
-          <span id="theme-icon">☀️</span>
-          <span id="theme-label">Dark Mode</span>
-        </button>
-        <button class="menu-button" id="new-btn">New Note (Cmd+N)</button>
-        <button class="menu-button" id="open-btn">Open File (Cmd+O)</button>
-        <button class="menu-button" id="save-btn" disabled>Save (Cmd+S)</button>
-      </div>
-      <button id="all-notes-btn" class="library-button" hidden>‹ All Notes</button>
+    <header id="title-bar" class="title-bar" data-tauri-drag-region>
+      <button id="folder-btn" class="title-button" title="Choose notes folder">Notes ⌄</button>
+      <button id="all-notes-btn" class="title-button" hidden>‹ Notes</button>
       <div id="view-switch" hidden class="view-switch" role="group" aria-label="Note view">
-        <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Edit</button>
+        <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
       </div>
       <div class="window-controls">
-        <button id="minimize-btn" class="window-btn" title="Minimize">−</button>
-        <button id="hide-btn" class="window-btn close" title="Hide pad">✕</button>
+        <button id="appearance-btn" class="window-btn" title="Appearance" aria-label="Appearance">◐</button>
+        <button id="menu-btn" class="window-btn" title="More" aria-label="More" aria-expanded="false">···</button>
+        <button id="hide-btn" class="window-btn" title="Hide pad" aria-label="Hide pad">×</button>
       </div>
-    </div>
-    <section id="library" aria-labelledby="library-heading">
-      <div class="library-heading">
-        <h1 id="library-heading">All Notes</h1>
-        <button id="library-new-btn" class="library-button primary">+ New Note</button>
+      <div id="dropdown-menu" class="dropdown-menu">
+        <button class="menu-button" id="new-btn">New note <kbd>⌘N</kbd></button>
+        <button class="menu-button" id="open-btn">Open file… <kbd>⌘O</kbd></button>
+        <button class="menu-button" id="save-btn" disabled>Save now <kbd>⌘S</kbd></button>
+        <button class="menu-button" id="minimize-btn">Minimize <kbd>⌘M</kbd></button>
+        <button class="menu-button" id="shortcuts-btn">Keyboard shortcuts</button>
+        <button class="menu-button" id="markdown-btn">Markdown cheat sheet</button>
       </div>
-      <div class="library-actions">
-        <button id="folder-btn" class="library-button">Choose Folder…</button>
-        <button id="library-open-btn" class="library-button">Open File…</button>
+    </header>
+    <section id="library" aria-label="Notes">
+      <div class="library-tools">
+        <label class="search-field">
+          <span aria-hidden="true">⌕</span>
+          <input id="note-search" type="search" placeholder="Search notes" aria-label="Search notes">
+          <kbd>⌘F</kbd>
+        </label>
+        <div id="folder-filters" class="folder-filters" aria-label="Filter by folder"></div>
       </div>
-      <p id="library-folder" class="library-folder"></p>
-      <p id="library-message" role="status">Loading notes…</p>
-      <ul id="note-list" class="note-list"></ul>
+      <div class="library-results">
+        <p id="library-message" role="status">Loading notes…</p>
+        <ul id="note-list" class="note-list"></ul>
+      </div>
+      <footer class="library-actions">
+        <button id="library-new-btn" class="primary">New note <kbd>⌘N</kbd></button>
+        <button id="library-open-btn">Open file</button>
+      </footer>
     </section>
-    <textarea hidden id="editor" aria-label="Markdown editor" placeholder="Start writing markdown..." spellcheck="false"></textarea>
+    <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
+      <h2 id="appearance-title">Appearance</h2>
+      <label for="opacity-slider">See-through <output id="opacity-value">85%</output></label>
+      <p>How much of your screen shows behind the pad</p>
+      <input type="range" id="opacity-slider" min="10" max="100" value="85">
+      <label class="sheet-row" for="theme-select">Theme
+        <select id="theme-select">
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+          <option value="system">Match Mac</option>
+        </select>
+      </label>
+      <label class="sheet-row">Fade when I click away <input type="checkbox" id="dim-toggle" checked></label>
+      <div class="sheet-row">Show or hide from anywhere <kbd>⌃⌥⇧P</kbd></div>
+      <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
+    </dialog>
+    <dialog id="shortcuts-sheet" class="sheet" aria-labelledby="shortcuts-title">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <dl>
+        <div><dt>Show or hide PhantomPad</dt><dd><kbd>⌃⌥⇧P</kbd></dd></div>
+        <div><dt>New note</dt><dd><kbd>⌘N</kbd></dd></div>
+        <div><dt>Search notes</dt><dd><kbd>⌘F</kbd></dd></div>
+        <div><dt>Move through notes and open</dt><dd><kbd>↑ ↓ ↵</kbd></dd></div>
+        <div><dt>Open a file</dt><dd><kbd>⌘O</kbd></dd></div>
+        <div><dt>Save now</dt><dd><kbd>⌘S</kbd></dd></div>
+        <div><dt>Write or Preview</dt><dd><kbd>⌘E</kbd></dd></div>
+        <div><dt>Back to notes</dt><dd><kbd>⌘[</kbd></dd></div>
+        <div><dt>Hide or dismiss</dt><dd><kbd>esc</kbd></dd></div>
+        <div><dt>Minimize</dt><dd><kbd>⌘M</kbd></dd></div>
+        <div><dt>Quit</dt><dd><kbd>⌘Q</kbd></dd></div>
+      </dl>
+      <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
+    </dialog>
+    <dialog id="markdown-sheet" class="sheet" aria-labelledby="markdown-title">
+      <h2 id="markdown-title">Markdown cheat sheet</h2>
+      <dl>
+        <div><dt>Heading</dt><dd><code># Heading</code></dd></div>
+        <div><dt>Subheading</dt><dd><code>## Subheading</code></dd></div>
+        <div><dt>Bold</dt><dd><code>**bold**</code></dd></div>
+        <div><dt>Bullet list</dt><dd><code>- Item</code></dd></div>
+        <div><dt>Numbered list</dt><dd><code>1. Item</code></dd></div>
+        <div><dt>Checklist</dt><dd><code>- [ ] Task</code></dd></div>
+        <div><dt>Completed task</dt><dd><code>- [x] Done</code></dd></div>
+        <div><dt>Quote</dt><dd><code>&gt; Quote</code></dd></div>
+        <div><dt>Link</dt><dd><code>[Label](https://example.com)</code></dd></div>
+        <div><dt>Inline code</dt><dd><code>&#96;code&#96;</code></dd></div>
+        <div><dt>Code block</dt><dd><code>&#96;&#96;&#96;<br>code<br>&#96;&#96;&#96;</code></dd></div>
+      </dl>
+      <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
+    </dialog>
+    <dialog id="unsaved-sheet" class="sheet" aria-labelledby="unsaved-title">
+      <h2 id="unsaved-title">Save changes first?</h2>
+      <p id="unsaved-message"></p>
+      <form method="dialog">
+        <button class="primary" value="save">Save note</button>
+        <button class="discard" value="discard">Don’t save</button>
+        <button value="cancel">Keep writing <kbd>esc</kbd></button>
+      </form>
+    </dialog>
+    <dialog id="save-sheet" class="sheet" aria-labelledby="save-title">
+      <h2 id="save-title">Save this note</h2>
+      <form id="save-form" method="dialog">
+        <label for="note-name">Name</label>
+        <input id="note-name" required maxlength="120" autocomplete="off">
+        <label class="sheet-row" for="save-folder">Save in <select id="save-folder"></select></label>
+        <button class="primary" value="save">Save</button>
+        <button type="button" id="cancel-save-btn">Cancel <kbd>esc</kbd></button>
+      </form>
+    </dialog>
+    <aside id="external-note" hidden>
+      <span>This note is outside your notes folder.</span>
+      <button id="copy-note-btn">Copy to Notes</button>
+    </aside>
+    <textarea hidden id="editor" aria-label="Markdown editor" placeholder="Start writing…" spellcheck="false"></textarea>
     <article id="preview" aria-label="Markdown preview" tabindex="0" hidden></article>
     <div id="status-bar" hidden class="status-bar">
       <span id="status-file" class="status-file">Untitled</span>

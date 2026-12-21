@@ -167,15 +167,15 @@ test('Quit waits for the unsaved note decision and saves before exiting', async 
 test('startup lists existing notes and the library protects a draft on return', async () => {
   let decision = 'cancel';
   const h = setup({
-    listNotes: async () => ({ folder: '/notes', notes: ['Work/Ideas.md'] }),
+    listNotes: async () => ({ folder: '/notes', notes: [{ path: 'Work/Ideas.md', excerpt: 'An idea', modified: null }] }),
     openNote: async path => ({ filePath: `/notes/${path}`, content: '# Ideas' }),
     confirmUnsaved: async () => decision
   });
   await new Promise(resolve => setImmediate(resolve));
   const editor = h.element('editor');
   const library = h.element('library');
-  const note = h.element('note-list').children[0].children[0];
-  assert.equal(note.textContent, 'Work/Ideas.md');
+  const note = h.element('note-list').children[1].children[0];
+  assert.deepEqual(note.children.map(child => child.textContent), ['Ideas', 'An idea', 'Work']);
   assert.equal(editor.hidden, true);
   await note.handlers.click();
   assert.equal(library.hidden, true);
@@ -192,4 +192,61 @@ test('startup lists existing notes and the library protects a draft on return', 
   await h.element('library-new-btn').handlers.click();
   assert.equal(editor.hidden, false);
   assert.equal(editor.value, '');
+});
+
+test('library search matches excerpts and recovers from an empty result', async () => {
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [
+        { path: 'Work/Planning.md', excerpt: 'Shipping next week', modified: null },
+        { path: 'Ideas/Reading.md', excerpt: 'Borrow the book', modified: null }
+      ]
+    })
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const search = h.element('note-search');
+  const rows = h.element('note-list');
+  search.value = 'borrow';
+  search.handlers.input();
+  assert.equal(rows.children.length, 2);
+  assert.equal(rows.children[1].children[0].children[0].textContent, 'Reading');
+  search.value = 'no such note';
+  search.handlers.input();
+  assert.equal(rows.children.length, 0);
+  assert.equal(h.element('library-message').textContent, 'No matching notes.');
+  search.value = '';
+  search.handlers.input();
+  assert.equal(rows.children.length, 3);
+});
+
+test('first save suggests the heading and uses the selected Notes folder', async () => {
+  const writes = [];
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [{ path: 'Work/Old.md', excerpt: '', modified: null }]
+    }),
+    saveFile: async (...args) => {
+      writes.push(args);
+      return '/notes/Work/Project notes.md';
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const sheet = h.element('save-sheet');
+  const name = h.element('note-name');
+  name.setCustomValidity = name.select = () => {};
+  sheet.showModal = () => { sheet.open = true; };
+  await h.element('library-new-btn').handlers.click();
+  h.edit('# Project notes\nFirst draft');
+  const saving = h.element('save-btn').handlers.click();
+  assert.equal(sheet.open, true);
+  assert.equal(name.value, 'Project notes');
+  h.element('save-folder').value = 'Work';
+  sheet.returnValue = 'save';
+  sheet.handlers.close();
+  await saving;
+  assert.deepEqual(writes, [[null, '# Project notes\nFirst draft', 'Project notes.md',
+    'Work/Project notes.md']]);
+  assert.match(h.element('status-file').textContent, /Saved/);
 });

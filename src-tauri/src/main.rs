@@ -1,7 +1,9 @@
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::UNIX_EPOCH,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{
@@ -21,6 +23,7 @@ struct SelectedFile(Mutex<Option<PathBuf>>);
 struct Note {
     file_path: PathBuf,
     content: String,
+    outside_library: bool,
 }
 
 fn notes_config(app: &AppHandle) -> Result<PathBuf, String> {
@@ -56,7 +59,14 @@ fn is_note(path: &Path) -> bool {
 #[derive(serde::Serialize)]
 struct Library {
     folder: PathBuf,
-    notes: Vec<PathBuf>,
+    notes: Vec<LibraryNote>,
+}
+
+#[derive(serde::Serialize)]
+struct LibraryNote {
+    path: PathBuf,
+    excerpt: String,
+    modified: Option<u64>,
 }
 
 #[tauri::command]
@@ -75,11 +85,40 @@ async fn list_notes(app: AppHandle) -> Result<Library, String> {
             if kind.is_dir() {
                 folders.push(path);
             } else if kind.is_file() && is_note(&path) && path.to_str().is_some() {
-                notes.push(path.strip_prefix(&folder).unwrap().to_owned());
+                let mut buffer = Vec::new();
+                let excerpt = fs::File::open(&path)
+                    .and_then(|file| file.take(4096).read_to_end(&mut buffer))
+                    .ok()
+                    .map(|_| {
+                        String::from_utf8_lossy(&buffer)
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| !line.is_empty() && !line.starts_with('#'))
+                            .unwrap_or_default()
+                            .chars()
+                            .take(150)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let modified = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs());
+                notes.push(LibraryNote {
+                    path: path.strip_prefix(&folder).unwrap().to_owned(),
+                    excerpt,
+                    modified,
+                });
             }
         }
     }
-    notes.sort();
+    notes.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     Ok(Library { folder, notes })
 }
 
@@ -123,7 +162,11 @@ async fn open_note(
     }
     let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
-    Ok(Some(Note { file_path, content }))
+    Ok(Some(Note {
+        file_path,
+        content,
+        outside_library: false,
+    }))
 }
 
 #[tauri::command]
@@ -144,7 +187,18 @@ async fn open_file(
     let file_path = path.into_path().map_err(|error| error.to_string())?;
     let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
-    Ok(Some(Note { file_path, content }))
+    let outside_library = notes_folder(window.app_handle())
+        .and_then(|folder| folder.canonicalize().map_err(|error| error.to_string()))
+        .map_or(true, |folder| {
+            !file_path
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(folder))
+        });
+    Ok(Some(Note {
+        file_path,
+        content,
+        outside_library,
+    }))
 }
 
 #[tauri::command]
@@ -153,7 +207,51 @@ async fn save_file(
     selected: State<'_, SelectedFile>,
     file_path: Option<PathBuf>,
     content: String,
+    suggested_name: Option<String>,
+    destination: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
+    if let Some(relative) = destination {
+        use std::path::Component;
+        if !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+            || !is_note(&relative)
+        {
+            return Err("Enter a valid note name.".into());
+        }
+        let root = notes_folder(window.app_handle())?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let candidate = root.join(relative);
+        let parent = candidate
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !parent.starts_with(&root) {
+            return Err("Choose a folder inside Notes.".into());
+        }
+        let path = parent.join(candidate.file_name().unwrap());
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    "A note with that name already exists. Use another name.".into()
+                } else {
+                    error.to_string()
+                }
+            })?;
+        if let Err(error) = file.write_all(content.as_bytes()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error.to_string());
+        }
+        *selected.0.lock().map_err(|error| error.to_string())? = Some(path.clone());
+        return Ok(Some(path));
+    }
+
     let path = match file_path {
         Some(path) => {
             if selected
@@ -172,7 +270,7 @@ async fn save_file(
                 .dialog()
                 .file()
                 .set_parent(&window)
-                .set_file_name("Untitled.md")
+                .set_file_name(suggested_name.unwrap_or_else(|| "Untitled.md".into()))
                 .add_filter("Markdown", &["md", "markdown"])
                 .add_filter("Plain Text", &["txt"]);
             if let Ok(folder) = notes_folder(window.app_handle()) {
