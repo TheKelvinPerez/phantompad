@@ -67,6 +67,16 @@ i, em { font-style: normal; }
 }
 .title-button { grid-column: 1; justify-self: start; padding: 5px 6px; background: transparent; }
 #folder-btn { font-size: 17px; font-weight: 650; }
+#folder-btn { display: flex; align-items: center; gap: 8px; }
+#folder-btn::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-top: -3px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+}
 #all-notes-btn { color: var(--secondary); }
 .window-controls { grid-column: 3; display: flex; justify-content: end; align-items: center; }
 .window-btn { min-width: 28px; padding: 4px; background: transparent; color: var(--secondary); }
