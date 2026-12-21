@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup(overrides = {}) {
+function setup(overrides = {}, preferences = new Map()) {
   const elements = new Map();
   const node = (id = '') => ({
     value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
@@ -35,7 +35,8 @@ function setup(overrides = {}) {
   const context = vm.createContext({
     document: { getElementById: element, createElement: () => node(), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
     window: { padAPI: api, addEventListener() {} },
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: { getItem: key => preferences.get(key) ?? null,
+      setItem: (key, value) => preferences.set(key, String(value)) },
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, console
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
@@ -436,7 +437,35 @@ test('Music Mode is opt-in and reads and cues the same draft without rewriting i
   assert.equal(h.element('editor').value, text);
   assert.doesNotMatch(h.element('status-file').textContent, /•/);
   await h.run('openFile()');
-  assert.equal(h.element('song-mode-btn').hidden, true);
+  assert.equal(h.element('song-mode-btn').hidden, false);
+});
+
+test('Music Mode defaults on in Songs and remembers each note across launches', async () => {
+  const preferences = new Map();
+  let path = '/notes/SONGS/Album/Track.md';
+  const launch = () => setup({
+    openFile: async () => ({ filePath: path, content: '' })
+  }, preferences);
+  const first = launch();
+  await first.run('openFile()');
+  assert.equal(first.element('song-mode-btn').hidden, false);
+  first.element('music-toggle').handlers.click();
+
+  path = '/notes/meeting.md';
+  await first.run('openFile()');
+  assert.equal(first.element('song-mode-btn').hidden, true);
+  first.element('music-toggle').handlers.click();
+  await first.element('all-notes-btn').handlers.click();
+
+  const restarted = launch();
+  await restarted.run('openFile()');
+  assert.equal(restarted.element('song-mode-btn').hidden, false);
+  path = '/notes/SONGS/Album/Track.md';
+  await restarted.run('openFile()');
+  assert.equal(restarted.element('song-mode-btn').hidden, true);
+  path = '/notes/Songs/New.md';
+  await restarted.run('openFile()');
+  assert.equal(restarted.element('song-mode-btn').hidden, false);
 });
 
 test('the Music Mode slash menu inserts a Markdown heading through the editor', async () => {

@@ -319,6 +319,13 @@ previewModeBtn.addEventListener('click', async () => {
   await refreshPreview();
 });
 
+function musicPreference(path) {
+  if (!path) return false;
+  const saved = localStorage.getItem(`music-mode:${path}`);
+  if (saved !== null) return saved === 'true';
+  return path.split(/[\\/]/).slice(0, -1).some(folder => folder.toLowerCase() === 'songs');
+}
+
 function syncMusicControls() {
   musicToggle.hidden = !library.hidden;
   musicToggle.textContent = musicEnabled ? 'Disable Music Mode' : 'Enable Music Mode';
@@ -459,6 +466,7 @@ function openMusicView(view) {
 musicToggle.addEventListener('click', () => {
   if (!library.hidden) return;
   musicEnabled = !musicEnabled;
+  if (currentFilePath) localStorage.setItem(`music-mode:${currentFilePath}`, String(musicEnabled));
   if (isPreview || musicView) editModeBtn.click();
   lyricCommands.hidden = true;
   syncMusicControls();
@@ -753,7 +761,8 @@ async function openFile(pickFile = window.padAPI.openFile) {
     const result = await pickFile();
     if (result) {
       if (musicView) editModeBtn.click();
-      musicEnabled = false;
+      musicEnabled = musicPreference(result.filePath);
+      if (musicEnabled && isPreview) editModeBtn.click();
       sectionIndex = cueIndex = 0;
       lyricCommands.hidden = true;
       editor.value = result.content;
@@ -843,6 +852,12 @@ function saveFile(copy = false) {
       );
       if (!filePath) return false;
       currentFilePath = filePath;
+      if (filePath !== existingPath) {
+        if (musicEnabled) localStorage.setItem(`music-mode:${filePath}`, 'true');
+        musicEnabled = musicPreference(filePath);
+        if (musicEnabled && isPreview) editModeBtn.click();
+        syncMusicControls();
+      }
       if (options.destination) externalNote.hidden = true;
       hasUnsavedChanges = editor.value !== content;
       startAutoSave();
