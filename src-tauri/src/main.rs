@@ -350,12 +350,44 @@ fn move_folder(source: &Path, target: &Path) -> Result<(), String> {
     fs::remove_dir(source).map_err(|error| error.to_string())
 }
 
+// A path made only of ordinary, non-hidden names (no "..", no leading dot).
+fn plain_path(path: &Path) -> bool {
+    path.components().all(|part| {
+        matches!(part, std::path::Component::Normal(name)
+            if !name.to_string_lossy().starts_with('.'))
+    })
+}
+
 fn folder_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) {
         return Err("Enter a name without slashes, colons, or a leading period.".into());
     }
     Ok(name)
+}
+
+#[tauri::command]
+async fn create_note(
+    app: AppHandle,
+    selected: State<'_, SelectedFile>,
+    folder: PathBuf,
+    name: String,
+) -> Result<Option<Note>, String> {
+    let name = folder_name(&name)?;
+    let name = name.strip_suffix(".md").unwrap_or(name);
+    if !plain_path(&folder) {
+        return Err("Choose a folder inside your notes folder.".into());
+    }
+    let directory = notes_folder(&app)?.join(folder);
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let file_path = unique(directory.join(format!("{name}.md")));
+    fs::write(&file_path, "").map_err(|error| error.to_string())?;
+    *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
+    Ok(Some(Note {
+        file_path,
+        content: String::new(),
+        outside_library: false,
+    }))
 }
 
 #[tauri::command]
@@ -478,12 +510,7 @@ async fn rename_note(
 
 #[tauri::command]
 async fn move_note(app: AppHandle, relative_path: PathBuf, folder: PathBuf) -> Result<(), String> {
-    use std::path::Component;
-    let plain = |path: &Path| {
-        path.components()
-            .all(|part| matches!(part, Component::Normal(name) if !name.to_string_lossy().starts_with('.')))
-    };
-    if !plain(&relative_path) || !plain(&folder) || !is_note(&relative_path) {
+    if !plain_path(&relative_path) || !plain_path(&folder) || !is_note(&relative_path) {
         return Err("Choose a note and a folder inside your notes folder.".into());
     }
     let root = notes_folder(&app)?
@@ -868,6 +895,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_notes,
             set_archived,
+            create_note,
             create_folder,
             rename_folder,
             set_folder_archived,

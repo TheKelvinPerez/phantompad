@@ -180,7 +180,11 @@
           <span id="save-folder-label">Save in</span>
           <div class="select" id="save-folder" aria-labelledby="save-folder-label"></div>
         </div>
-        <button class="primary" value="save">Save</button>
+        <div id="save-new-folder-field" hidden>
+          <label for="save-new-folder-input">New folder name</label>
+          <input id="save-new-folder-input" class="name-field" maxlength="80" autocomplete="off">
+        </div>
+        <button class="primary" id="save-submit" value="save">Save</button>
         <button type="button" id="cancel-save-btn">Cancel <kbd>esc</kbd></button>
       </form>
     </dialog>

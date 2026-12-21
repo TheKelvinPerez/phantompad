@@ -25,7 +25,9 @@ function setup(overrides = {}) {
   const errors = [];
   const api = {
     listNotes: async () => ({ folder: '/notes', notes: [] }),
-    openFile: async () => null, saveFile: async () => '/note.md',
+    openFile: async () => null,
+    createNote: async (folder, name) => ({ filePath: `/notes/${folder}/${name}.md`, content: '', outsideLibrary: false }),
+    saveFile: async () => '/note.md',
     confirmUnsaved: async () => 'cancel', showError: async message => errors.push(message),
     onQuitRequest: handler => requestQuit = handler,
     ...overrides
@@ -37,8 +39,19 @@ function setup(overrides = {}) {
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, console
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
+  // Answers the save sheet (also the new note wizard) the way a user would.
+  const answerSheet = ({ name, folder = '' } = {}) => {
+    const sheet = element('save-sheet');
+    element('note-name').select = element('note-name').setCustomValidity = () => {};
+    sheet.showModal = () => queueMicrotask(() => {
+      if (name) element('note-name').value = name;
+      element('save-folder').value = folder;
+      sheet.returnValue = 'save';
+      sheet.handlers.close();
+    });
+  };
   return {
-    element, errors, commands, run: code => vm.runInContext(code, context),
+    answerSheet, element, errors, commands, run: code => vm.runInContext(code, context),
     edit(text) { element('editor').value = text; element('editor').handlers.input(); },
     tick: () => tick(), quit: () => requestQuit()
   };
@@ -47,6 +60,7 @@ function setup(overrides = {}) {
 test('new and open preserve an unsaved note when the user cancels', async () => {
   let opened = false;
   const h = setup({ openFile: async () => { opened = true; return { filePath: '/other.md', content: 'other' }; } });
+  h.answerSheet();
   h.edit('keep this');
   await h.run('newFile()');
   assert.equal(h.element('editor').value, 'keep this');
@@ -83,6 +97,7 @@ test('failed saves preserve dirty state and report an actionable error', async (
 
 test('cancelling Save As prevents replacing the unsaved note', async () => {
   const h = setup({ confirmUnsaved: async () => 'save', saveFile: async () => null });
+  h.answerSheet();
   h.edit('keep this');
   await h.run('newFile()');
   assert.equal(h.element('editor').value, 'keep this');
@@ -189,6 +204,7 @@ test('startup lists existing notes and the library protects a draft on return', 
   decision = 'discard';
   await h.element('all-notes-btn').handlers.click();
   assert.equal(library.hidden, false);
+  h.answerSheet();
   await h.element('library-new-btn').handlers.click();
   assert.equal(editor.hidden, false);
   assert.equal(editor.value, '');
@@ -220,7 +236,27 @@ test('library search matches excerpts and recovers from an empty result', async 
   assert.equal(rows.children.length, 3);
 });
 
-test('first save suggests the heading and uses the selected Notes folder', async () => {
+test('New note asks for a name and folder, then opens the created note', async () => {
+  const created = [];
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [{ path: 'Work/Old.md', excerpt: '', modified: null }]
+    }),
+    createNote: async (...args) => {
+      created.push(args);
+      return { filePath: '/notes/Work/Project notes.md', content: '', outsideLibrary: false };
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  h.answerSheet({ name: 'Project notes', folder: 'Work' });
+  await h.element('library-new-btn').handlers.click();
+  assert.deepEqual(created, [['Work', 'Project notes']]);
+  assert.equal(h.element('library').hidden, true);
+  assert.equal(h.element('editor').value, '');
+});
+
+test('Copy to Notes suggests the heading and saves into the chosen folder', async () => {
   const writes = [];
   const h = setup({
     listNotes: async () => ({
@@ -233,22 +269,12 @@ test('first save suggests the heading and uses the selected Notes folder', async
     }
   });
   await new Promise(resolve => setImmediate(resolve));
-  const sheet = h.element('save-sheet');
-  const name = h.element('note-name');
-  name.setCustomValidity = name.select = () => {};
-  sheet.showModal = () => { sheet.open = true; };
-  await h.element('library-new-btn').handlers.click();
+  h.answerSheet({ folder: 'Work' });
   h.edit('# Project notes\nFirst draft');
-  const saving = h.element('save-btn').handlers.click();
-  assert.equal(sheet.open, true);
-  assert.equal(name.value, 'Project notes');
-  h.element('save-folder').value = 'Work';
-  sheet.returnValue = 'save';
-  sheet.handlers.close();
-  await saving;
+  await h.run('saveFile(true)');
+  assert.equal(h.element('note-name').value, 'Project notes');
   assert.deepEqual(writes, [[null, '# Project notes\nFirst draft', 'Project notes.md',
     'Work/Project notes.md']]);
-  assert.match(h.element('status-file').textContent, /Saved/);
 });
 
 test('right-click archives a note and the Archive view restores it', async () => {

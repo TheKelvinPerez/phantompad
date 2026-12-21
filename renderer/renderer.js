@@ -60,6 +60,7 @@ const hideBtn = document.getElementById('hide-btn');
 const statusFile = document.getElementById('status-file');
 const statusMeta = document.getElementById('status-meta');
 
+const NEW_FOLDER = '__new-folder__';
 const AUTO_SAVE_MS = 2000;
 const DIM_OPACITY = 0.25;
 
@@ -175,7 +176,12 @@ themeSelect.setOptions([
   { value: 'light', label: 'Light' },
   { value: 'system', label: 'Match Mac' }
 ]);
-makeSelect(saveFolder);
+const saveNewFolderField = document.getElementById('save-new-folder-field');
+const saveNewFolderInput = document.getElementById('save-new-folder-input');
+makeSelect(saveFolder, value => {
+  saveNewFolderField.hidden = value !== NEW_FOLDER;
+  if (value === NEW_FOLDER) saveNewFolderInput.focus();
+});
 
 function updateBackgroundColor() {
   const opacity = dimWhenUnfocused && !isWindowFocused ? DIM_OPACITY : userOpacity;
@@ -538,27 +544,39 @@ async function openFile(pickFile = window.padAPI.openFile) {
 const noteName = document.getElementById('note-name');
 noteName.addEventListener('input', () => noteName.setCustomValidity(''));
 document.getElementById('cancel-save-btn').addEventListener('click', () => saveSheet.close());
+const validName = name => name && !name.startsWith('.') && !/[/:\\]/.test(name);
+saveNewFolderInput.addEventListener('input', () => saveNewFolderInput.setCustomValidity(''));
 document.getElementById('save-form').addEventListener('submit', event => {
-  const name = noteName.value.trim();
-  if (!name || name.startsWith('.') || /[/:\\]/.test(name)) {
+  const fields = [noteName];
+  if (saveFolder.value === NEW_FOLDER) fields.push(saveNewFolderInput);
+  const bad = fields.find(field => !validName(field.value.trim()));
+  if (bad) {
     event.preventDefault();
-    noteName.setCustomValidity('Enter a name without slashes, colons, or a leading period.');
-    noteName.reportValidity();
+    bad.setCustomValidity('Enter a name without slashes, colons, or a leading period.');
+    bad.reportValidity();
   }
 });
 
-function firstSaveDestination(content) {
+// The save sheet doubles as the new note wizard. `wizard` asks for a name and
+// folder up front (new folders allowed), otherwise it asks where to save.
+function firstSaveDestination(content, wizard = false) {
   const name = noteName;
   name.setCustomValidity('');
   const folder = saveFolder;
   const heading = content.trim().split('\n')[0].replace(/^#+\s+/, '');
   name.value = heading.replace(/[/:\\]/g, ' ').trim().replace(/^\.+/, '').slice(0, 100)
     || 'Untitled';
-  folder.setOptions(['', ...libraryFolders, '/'].map(location => ({
-    value: location,
-    label: location === '/' ? 'Other location…' : location || 'Notes'
-  })));
+  document.getElementById('save-title').textContent = wizard ? 'New note' : 'Save this note';
+  document.getElementById('save-submit').textContent = wizard ? 'Create note' : 'Save';
+  folder.setOptions([
+    { value: '', label: 'Notes (no folder)' },
+    ...libraryFolders.map(location => ({ value: location, label: location })),
+    wizard ? { value: NEW_FOLDER, label: 'New folder…' }
+      : { value: '/', label: 'Other location…' }
+  ]);
   folder.value = activeFolder;
+  saveNewFolderField.hidden = true;
+  saveNewFolderInput.value = '';
   saveSheet.returnValue = '';
   return new Promise(resolve => {
     saveSheet.addEventListener('close', () => {
@@ -568,9 +586,10 @@ function firstSaveDestination(content) {
       }
       const stem = name.value.trim();
       const filename = /\.md$/i.test(stem) ? stem : `${stem}.md`;
-      const destination = folder.value === '/' ? null
-        : folder.value ? `${folder.value}/${filename}` : filename;
-      resolve({ filename, destination });
+      const chosen = folder.value === NEW_FOLDER ? saveNewFolderInput.value.trim() : folder.value;
+      const destination = chosen === '/' ? null
+        : chosen ? `${chosen}/${filename}` : filename;
+      resolve({ filename, destination, name: stem, folder: chosen });
     }, { once: true });
     saveSheet.showModal();
     name.select();
@@ -609,23 +628,10 @@ function saveFile(copy = false) {
 
 async function newFile() {
   if (changingFile) return;
-  changingFile = true;
-  try {
-    if (!await confirmReplace()) return;
-    editor.value = '';
-    editorScroll = preview.scrollTop = 0;
-    currentFilePath = null;
-    externalNote.hidden = true;
-    hasUnsavedChanges = false;
-    stopAutoSave();
-    updateStatus();
-    showLibrary(false);
-    if (isPreview) editModeBtn.click();
-  } finally {
-    changingFile = false;
-    dropdownMenu.classList.remove('show');
-    menuBtn.setAttribute('aria-expanded', 'false');
-  }
+  const details = await firstSaveDestination('', true);
+  if (!details) return;
+  await openFile(() => window.padAPI.createNote(details.folder, details.name));
+  if (currentFilePath && isPreview) editModeBtn.click();
 }
 
 function startAutoSave() {
@@ -801,7 +807,6 @@ const moveSheet = document.getElementById('move-sheet');
 const moveFolder = document.getElementById('move-folder');
 const newFolderField = document.getElementById('new-folder-field');
 const newFolderInput = document.getElementById('new-folder-input');
-const NEW_FOLDER = '__new-folder__';
 makeSelect(moveFolder, value => {
   newFolderField.hidden = value !== NEW_FOLDER;
   newFolderInput.required = value === NEW_FOLDER;
