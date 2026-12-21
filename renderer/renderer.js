@@ -411,7 +411,7 @@ function renderMusic() {
       cueIndex = 0;
       if (musicView === 'cue') {
         renderMusic();
-        songLyrics.focus();
+        songSections.children[index]?.focus({ preventScroll: true });
       } else {
         for (const [i, button] of Array.from(songSections.children).entries()) {
           button.setAttribute('aria-pressed', String(i === sectionIndex));
@@ -481,7 +481,7 @@ function openMusicView(view) {
   cueActions.hidden = view !== 'cue';
   renderMusic();
   songLyrics.scrollTop = 0;
-  songLyrics.focus();
+  if (view === 'sheet') songLyrics.focus();
 }
 
 musicToggle.addEventListener('click', () => {
@@ -502,13 +502,6 @@ songModeBtn.addEventListener('click', () => openMusicView('sheet'));
 cueModeBtn.addEventListener('click', () => openMusicView('cue'));
 cueBack.addEventListener('click', () => stepCue(-1));
 cueNext.addEventListener('click', () => stepCue(1));
-musicReader.addEventListener('keydown', event => {
-  if (musicView !== 'cue' || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-  event.preventDefault();
-  stepCue(event.key === 'ArrowDown' ? 1 : -1);
-});
-
 function lyricCommandMatch() {
   const caret = editor.selectionStart;
   const start = caret ? editor.value.lastIndexOf('\n', caret - 1) + 1 : 0;
@@ -791,7 +784,7 @@ library.addEventListener('keydown', event => {
 });
 
 // Scrollbars only appear while an area is being scrolled.
-for (const area of [folderFilters, document.getElementById('library-results'), editor, preview]) {
+for (const area of [folderFilters, songSections, document.getElementById('library-results'), editor, preview]) {
   let hideScrollbar;
   area.addEventListener('scroll', () => {
     area.classList.add('scrolling');
@@ -1408,6 +1401,16 @@ editor.addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', async (e) => {
   if (document.querySelector?.('dialog[open]')) return;
+  if (musicView === 'cue' && !cueActions.hidden && !e.defaultPrevented
+    && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing) {
+    const previous = e.ctrlKey ? e.key === 'f' : ['ArrowUp', 'ArrowLeft'].includes(e.key);
+    const next = e.ctrlKey ? e.key === 'g' : ['ArrowDown', 'ArrowRight'].includes(e.key);
+    if (previous || next) {
+      e.preventDefault();
+      stepCue(next ? 1 : -1);
+      return;
+    }
+  }
   if (e.metaKey || e.ctrlKey) {
     if (e.key === 'f' && !library.hidden) {
       e.preventDefault();

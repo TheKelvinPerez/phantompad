@@ -97,6 +97,8 @@
         <div><dt>Open a file</dt><dd><kbd>⌘O</kbd></dd></div>
         <div><dt>Save now</dt><dd><kbd>⌘S</kbd></dd></div>
         <div><dt>Write or Preview</dt><dd><kbd>⌘E</kbd></dd></div>
+        <div><dt>Cue previous line</dt><dd><kbd>↑ ← ⌃F</kbd></dd></div>
+        <div><dt>Cue next line</dt><dd><kbd>↓ → ⌃G</kbd></dd></div>
         <div><dt>Back to notes</dt><dd><kbd>⌘[</kbd></dd></div>
         <div><dt>Hide or dismiss</dt><dd><kbd>esc</kbd></dd></div>
         <div><dt>Minimize</dt><dd><kbd>⌘M</kbd></dd></div>
@@ -199,11 +201,11 @@
     <article id="preview" aria-label="Markdown preview" tabindex="0" hidden></article>
     <div id="lyric-commands" class="dropdown-menu show" hidden aria-label="Lyric section commands"></div>
     <section id="music-reader" hidden aria-label="Lyrics">
-      <nav id="song-sections" aria-label="Song sections"></nav>
+      <nav id="song-sections" class="folder-filters" aria-label="Song sections"></nav>
       <div id="song-lyrics" tabindex="0"></div>
       <div id="cue-actions" hidden>
-        <button id="cue-back" type="button">Previous line</button>
-        <button id="cue-next" type="button">Next line</button>
+        <button id="cue-back" type="button" aria-keyshortcuts="ArrowUp ArrowLeft Control+F">Previous line</button>
+        <button id="cue-next" type="button" aria-keyshortcuts="ArrowDown ArrowRight Control+G">Next line</button>
       </div>
     </section>
     <div id="status-bar" hidden class="status-bar">

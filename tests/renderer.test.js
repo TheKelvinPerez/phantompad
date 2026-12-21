@@ -27,6 +27,7 @@ function setup(overrides = {}, preferences = new Map()) {
     return elements.get(id);
   };
   const commands = [];
+  const documentHandlers = {};
   let tick;
   let requestQuit;
   const errors = [];
@@ -40,7 +41,7 @@ function setup(overrides = {}, preferences = new Map()) {
     ...overrides
   };
   const context = vm.createContext({
-    document: { getElementById: element, createElement: tag => node(tag), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
+    document: { getElementById: element, createElement: tag => node(tag), body: element('body'), addEventListener(name, fn) { documentHandlers[name] = fn; }, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
     window: { padAPI: api, addEventListener() {}, getComputedStyle: () => ({
       padding: '15px 23px', paddingLeft: '23px', lineHeight: '26px'
     }) },
@@ -62,7 +63,7 @@ function setup(overrides = {}, preferences = new Map()) {
     });
   };
   return {
-    answerSheet, element, errors, commands, run: code => vm.runInContext(code, context),
+    answerSheet, element, errors, commands, documentHandlers, run: code => vm.runInContext(code, context),
     edit(text) { element('editor').value = text; element('editor').handlers.input(); },
     tick: () => tick(), quit: () => requestQuit()
   };
@@ -440,9 +441,13 @@ test('Music Mode is opt-in and reads and cues the same draft without rewriting i
     'First line\nSecond line\n');
   h.element('cue-mode-btn').handlers.click();
   assert.equal(h.element('song-lyrics').children[1].textContent, 'First line');
-  h.element('cue-next').handlers.click();
-  h.element('cue-next').handlers.click();
+  const press = (key, ctrlKey = false) =>
+    h.documentHandlers.keydown({ key, ctrlKey, preventDefault() {} });
+  await press('ArrowDown');
+  await press('g', true);
   assert.equal(h.element('song-lyrics').children[1].textContent, 'Repeat me');
+  await press('f', true);
+  assert.equal(h.element('song-lyrics').children[2].textContent, 'Second line');
   h.element('edit-mode-btn').handlers.click();
   assert.equal(h.element('editor').value, text);
   assert.doesNotMatch(h.element('status-file').textContent, /•/);

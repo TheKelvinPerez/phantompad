@@ -394,7 +394,7 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
   flex-direction: column;
   background: radial-gradient(ellipse at 100% 0%, var(--hover), transparent 70%);
 }
-#song-sections, #cue-actions {
+#cue-actions {
   display: flex;
   flex: none;
   align-items: center;
@@ -402,14 +402,14 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
   padding: 8px;
   overflow-x: auto;
 }
-#song-sections { justify-content: safe center; border-bottom: 1px solid var(--line); }
-#song-sections button, #cue-actions button {
+#song-sections { flex: none; justify-content: safe center; padding-inline: 8px; }
+#cue-actions button {
   flex: none;
   background: var(--control);
   border-radius: 8px;
   padding: 4px 9px;
 }
-#song-sections button[aria-pressed="true"], #cue-next:not(:disabled),
+#cue-next:not(:disabled),
 #lyric-commands button[aria-pressed="true"] {
   background: var(--primary);
   color: var(--primary-ink);
@@ -436,12 +436,13 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
   font-size: 18px;
   line-height: 1.35;
 }
+#music-reader:has(#cue-actions:not([hidden])) #song-lyrics { outline: none; }
 #song-lyrics:has(.cue-current) { align-content: safe center; }
 #song-lyrics:has(.cue-current) p { margin: 8px 0; padding: 5px 12px; }
 #song-lyrics .cue-context { color: var(--secondary); font-size: 17px; }
 #song-lyrics .cue-current {
-  background: linear-gradient(90deg, var(--hover), transparent);
-  border-left: 3px solid var(--accent);
+  background: linear-gradient(105deg, var(--hover), var(--control));
+  border-radius: 14px;
   font-size: clamp(24px, 8vw, 34px);
   font-weight: 650;
   line-height: 1.15;
