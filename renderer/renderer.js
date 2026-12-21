@@ -756,6 +756,33 @@ folderMenuAction.addEventListener('click', () => {
 
 // The browser's own right-click menu (Reload and friends) has no place in the
 // app. Text fields keep theirs for cut, copy and paste.
+// Drag the window from anywhere on the title bar, even when the press starts
+// on a button. A press that moves a few pixels becomes a drag and swallows
+// the click that would follow it; a plain press still clicks.
+let dragStart = null;
+let dragged = false;
+document.getElementById('title-bar').addEventListener('mousedown', event => {
+  const onMenu = event.target.closest?.('.dropdown-menu');
+  if (event.button !== 0 || onMenu) return;
+  dragStart = { x: event.clientX, y: event.clientY };
+});
+document.addEventListener('mousemove', event => {
+  if (!dragStart || event.buttons !== 1) return;
+  if (Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 4) return;
+  dragStart = null;
+  dragged = true;
+  window.padAPI.startDragging();
+});
+// A native drag swallows the mouse up, so any new press starts clean.
+document.addEventListener('mousedown', () => { dragged = false; });
+document.addEventListener('mouseup', () => { dragStart = null; });
+document.addEventListener('click', event => {
+  if (!dragged) return;
+  dragged = false;
+  event.stopPropagation();
+  event.preventDefault();
+}, true);
+
 document.addEventListener('contextmenu', event => {
   if (!event.target.closest?.('textarea, input')) event.preventDefault();
 });

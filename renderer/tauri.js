@@ -23,5 +23,6 @@ window.padAPI = {
   minimizeWindow: () => invoke('minimize_window'),
   hideWindow: () => invoke('hide_window'),
   quitApp: () => invoke('exit_app'),
+  startDragging: () => window.__TAURI__.window.getCurrentWindow().startDragging(),
   onQuitRequest: handler => window.__TAURI__.event.listen('request-quit', handler)
 };

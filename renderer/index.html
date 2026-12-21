@@ -10,15 +10,15 @@
   <div id="app">
     <header id="title-bar" class="title-bar" data-tauri-drag-region>
       <button id="folder-btn" class="title-button" title="Notes" aria-haspopup="menu" aria-expanded="false">Notes</button>
-      <button id="all-notes-btn" class="title-button" hidden>‹ Notes</button>
+      <button id="all-notes-btn" class="title-button" hidden><span data-icon="chevron-left"></span>Notes</button>
       <div id="view-switch" hidden class="view-switch" data-tauri-drag-region role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
       </div>
       <div class="window-controls" data-tauri-drag-region>
-        <button id="appearance-btn" class="window-btn" title="Appearance" aria-label="Appearance">◐</button>
-        <button id="menu-btn" class="window-btn" title="More" aria-label="More" aria-expanded="false">···</button>
-        <button id="hide-btn" class="window-btn" title="Hide pad" aria-label="Hide pad">×</button>
+        <button id="appearance-btn" class="window-btn" title="Appearance" aria-label="Appearance"><span data-icon="contrast"></span></button>
+        <button id="menu-btn" class="window-btn" title="More" aria-label="More" aria-expanded="false"><span data-icon="ellipsis"></span></button>
+        <button id="hide-btn" class="window-btn" title="Hide pad" aria-label="Hide pad"><span data-icon="x"></span></button>
       </div>
       <div id="notes-menu" class="dropdown-menu notes-menu" role="menu">
         <button class="menu-button" id="view-notes-btn" role="menuitem">All notes</button>
@@ -38,7 +38,7 @@
     <section id="library" aria-label="Notes">
       <div class="library-tools">
         <label class="search-field">
-          <span aria-hidden="true">⌕</span>
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
           <input id="note-search" type="search" placeholder="Search notes" aria-label="Search notes">
           <kbd>⌘F</kbd>
         </label>
@@ -201,5 +201,6 @@
   </div>
   <script src="tauri.js"></script>
   <script src="renderer.js"></script>
+  <script src="icons.js"></script>
 </body>
 </html>

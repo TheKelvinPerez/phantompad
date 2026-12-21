@@ -52,7 +52,10 @@ button:hover { background: var(--hover); }
 button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 kbd, code { font-family: ui-monospace, SFMono-Regular, monospace; }
-kbd { font-size: .8em; color: var(--muted); }
+kbd { display: inline-flex; align-items: center; gap: 1px; white-space: nowrap; font-size: .8em; color: var(--secondary); }
+kbd .icon { width: 1.15em; height: 1.15em; stroke-width: 2.2; }
+.icon { width: 1em; height: 1em; flex: none; display: block; }
+[data-icon] { display: inline-flex; align-items: center; justify-content: center; }
 i, em { font-style: normal; }
 
 .title-bar {
@@ -81,7 +84,11 @@ i, em { font-style: normal; }
 }
 #all-notes-btn { color: var(--secondary); }
 .window-controls { grid-column: 3; display: flex; justify-content: end; align-items: center; }
-.window-btn { min-width: 28px; padding: 4px; background: transparent; color: var(--secondary); }
+.window-btn { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0; background: transparent; color: var(--secondary); }
+.window-btn .icon { width: 18px; height: 18px; }
+.window-btn:hover { color: var(--ink); }
+#all-notes-btn { display: flex; align-items: center; gap: 2px; font-size: 17px; font-weight: 650; }
+#all-notes-btn .icon { width: 20px; height: 20px; }
 .view-switch { grid-column: 2; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--control); }
 .view-switch button { padding: 3px 9px; font-size: 12px; border-radius: 7px; background: transparent; color: var(--secondary); }
 .view-switch button[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
@@ -115,6 +122,8 @@ i, em { font-style: normal; }
   color: var(--muted);
 }
 .search-field:focus-within { outline: 1px solid var(--accent); }
+.search-field .search-icon { color: var(--secondary); }
+.search-field .icon { width: 20px; height: 20px; }
 .search-field input { width: 100%; min-width: 0; border: 0; background: transparent; outline: 0; color: var(--ink); }
 .search-field input::placeholder, #editor::placeholder { color: var(--muted); }
 .folder-filters { display: flex; gap: 6px; overflow-x: auto; padding: 9px 0 10px; }
@@ -147,7 +156,7 @@ i, em { font-style: normal; }
 .library-actions button { padding: 11px 16px; font-weight: 620; }
 .library-actions .primary { background: var(--primary); color: var(--primary-ink); }
 .library-actions .primary:hover { filter: brightness(.94); }
-.primary kbd { color: inherit; opacity: .72; margin-left: 6px; }
+.primary kbd { color: inherit; opacity: .9; margin-left: 6px; }
 
 #editor, #preview {
   width: 100%;
