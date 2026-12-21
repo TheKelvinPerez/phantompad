@@ -13,7 +13,14 @@ function setup(overrides = {}, preferences = new Map()) {
     children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-    focus() {}, contains() { return false; }
+    focus() {}, contains() { return false; },
+    clientWidth: 420, scrollTop: 0, offsetHeight: 36,
+    get offsetParent() { return element('app'); },
+    get firstElementChild() { return this.children[0]; },
+    getBoundingClientRect() {
+      return { top: 0, left: 0, bottom: id === 'span' ? 140 : 400, height: 26 };
+    },
+    scrollIntoView() {}, remove() {}
   });
   const element = id => {
     if (!elements.has(id)) elements.set(id, node(id));
@@ -33,8 +40,10 @@ function setup(overrides = {}, preferences = new Map()) {
     ...overrides
   };
   const context = vm.createContext({
-    document: { getElementById: element, createElement: () => node(), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
-    window: { padAPI: api, addEventListener() {} },
+    document: { getElementById: element, createElement: tag => node(tag), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
+    window: { padAPI: api, addEventListener() {}, getComputedStyle: () => ({
+      padding: '15px 23px', paddingLeft: '23px', lineHeight: '26px'
+    }) },
     localStorage: { getItem: key => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, String(value)),
       removeItem: key => preferences.delete(key) },
@@ -477,6 +486,11 @@ test('the Music Mode slash menu inserts a Markdown heading through the editor', 
     h.element('editor').setSelectionRange(command.length, command.length);
     h.edit(command);
     assert.equal(h.element('lyric-commands').children[0].textContent, label);
+    assert.equal(h.element('lyric-commands').style.top, '144px');
+    h.element('editor').scrollTop = 30;
+    h.element('editor').handlers.input();
+    assert.equal(h.element('lyric-commands').style.top, '114px');
+    h.element('editor').scrollTop = 0;
     h.element('editor').handlers.keydown({
       key: 'Enter', preventDefault() {}, stopPropagation() {}
     });

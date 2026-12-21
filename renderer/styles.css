@@ -450,7 +450,7 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 #cue-actions { border-top: 1px solid var(--line); }
 #cue-actions button { flex: 1; }
 #cue-actions button:disabled { opacity: .45; }
-#lyric-commands { inset: auto 12px 32px 12px; max-height: 50%; overflow-y: auto; }
+#lyric-commands { right: auto; max-width: calc(100% - 46px); overflow-y: auto; }
 @media (max-width: 330px) {
   #view-switch button { padding-inline: 4px; }
   .title-bar:has(#cue-mode-btn:not([hidden])) { grid-template-columns: auto 1fr auto; }

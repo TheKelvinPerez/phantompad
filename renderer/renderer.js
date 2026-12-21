@@ -533,6 +533,48 @@ function insertLyricHeading(label) {
   lyricCommands.hidden = true;
 }
 
+function positionLyricCommands() {
+  if (lyricCommands.hidden) return;
+  // A textarea cannot expose a range rect. Mirror its wrapped text up to the caret.
+  const editorRect = editor.getBoundingClientRect();
+  const parentRect = lyricCommands.offsetParent.getBoundingClientRect();
+  const computed = window.getComputedStyle(editor);
+  const mirror = document.createElement('div');
+  Object.assign(mirror.style, {
+    position: 'fixed', visibility: 'hidden', pointerEvents: 'none',
+    top: '0', left: '0', width: `${editor.clientWidth}px`,
+    boxSizing: 'border-box', padding: computed.padding,
+    whiteSpace: 'pre-wrap', overflowWrap: computed.overflowWrap,
+    font: computed.font, lineHeight: computed.lineHeight,
+    letterSpacing: computed.letterSpacing, tabSize: computed.tabSize
+  });
+  mirror.textContent = editor.value.slice(0, editor.selectionStart);
+  const marker = document.createElement('span');
+  Object.assign(marker.style, {
+    display: 'inline-block', width: '0', height: computed.lineHeight, verticalAlign: 'top'
+  });
+  mirror.append(marker);
+  document.body.append(mirror);
+  const line = marker.getBoundingClientRect();
+  mirror.remove();
+
+  const bottom = editorRect.top + line.bottom - editor.scrollTop;
+  if (bottom <= editorRect.top || bottom - line.height >= editorRect.bottom) {
+    lyricCommands.hidden = true;
+    return;
+  }
+  const gap = 4;
+  const below = editorRect.bottom - bottom - gap;
+  const above = bottom - line.height - editorRect.top - gap;
+  const minHeight = lyricCommands.firstElementChild.offsetHeight + 12;
+  const opensAbove = below < minHeight && above > below;
+  lyricCommands.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
+  lyricCommands.style.left = `${editorRect.left - parentRect.left + parseFloat(computed.paddingLeft)}px`;
+  lyricCommands.style.top = `${bottom - parentRect.top + (opensAbove
+    ? -line.height - gap - lyricCommands.offsetHeight : gap)}px`;
+  lyricCommands.children[commandIndex]?.scrollIntoView({ block: 'nearest' });
+}
+
 function showLyricCommands(reset) {
   const match = lyricCommandMatch();
   lyricCommands.hidden = !match?.labels.length;
@@ -548,7 +590,11 @@ function showLyricCommands(reset) {
     button.addEventListener('click', () => insertLyricHeading(label));
     lyricCommands.append(button);
   }
+  positionLyricCommands();
 }
+
+editor.addEventListener('scroll', positionLyricCommands);
+window.addEventListener('resize', positionLyricCommands);
 
 preview.addEventListener('click', async event => {
   const link = event.target.closest('a[href]');
