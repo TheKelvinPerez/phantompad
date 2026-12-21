@@ -316,3 +316,34 @@ test('iCloud backup toggle copies notes through the app and reloads the library'
   assert.match(h.element('icloud-status').textContent, /iCloud Drive/);
   assert.equal(h.element('icloud-toggle').checked, true);
 });
+
+test('Move to folder sends the chosen or new folder and refreshes the list', async () => {
+  const moves = [];
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [{ path: 'Idea.md', excerpt: '', modified: null },
+        { path: 'songs/Old.md', excerpt: '', modified: null }]
+    }),
+    moveNote: async (...args) => moves.push(args)
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const sheet = h.element('move-sheet');
+  sheet.showModal = () => {};
+  const open = () => {
+    h.element('note-list').children.map(item => item.children[0])
+      .find(button => button?.handlers.contextmenu)
+      .handlers.contextmenu({ preventDefault() {}, clientX: 1, clientY: 1 });
+    h.element('note-menu-move').handlers.click();
+  };
+  open();
+  h.element('move-folder').value = 'songs';
+  sheet.returnValue = 'move';
+  await sheet.handlers.close();
+  open();
+  h.element('move-folder').value = '__new-folder__';
+  h.element('new-folder-input').value = ' Lyrics ';
+  sheet.returnValue = 'move';
+  await sheet.handlers.close();
+  assert.deepEqual(moves, [['Idea.md', 'songs'], ['Idea.md', 'Lyrics']]);
+});

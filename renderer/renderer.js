@@ -23,6 +23,7 @@ const notesMenu = document.getElementById('notes-menu');
 const noteMenu = document.getElementById('note-menu');
 const noteMenuAction = document.getElementById('note-menu-action');
 const noteMenuRename = document.getElementById('note-menu-rename');
+const noteMenuMove = document.getElementById('note-menu-move');
 const libraryActions = document.getElementById('library-actions');
 const noteList = document.getElementById('note-list');
 const search = document.getElementById('note-search');
@@ -660,7 +661,7 @@ let menuNote = null;
 function showNoteMenu(x, y, note) {
   closeLibraryMenus();
   menuNote = note;
-  noteMenuRename.hidden = libraryView === 'archive';
+  noteMenuRename.hidden = noteMenuMove.hidden = libraryView === 'archive';
   noteMenuAction.textContent = libraryView === 'archive' ? 'Restore to Notes' : 'Archive';
   noteMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 184))}px`;
   noteMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 56))}px`;
@@ -697,6 +698,55 @@ noteMenuRename.addEventListener('click', () => {
   }, { once: true });
   renameSheet.showModal();
   renameInput.select();
+});
+
+const moveSheet = document.getElementById('move-sheet');
+const moveFolder = document.getElementById('move-folder');
+const newFolderField = document.getElementById('new-folder-field');
+const newFolderInput = document.getElementById('new-folder-input');
+const NEW_FOLDER = '__new-folder__';
+makeSelect(moveFolder, value => {
+  newFolderField.hidden = value !== NEW_FOLDER;
+  newFolderInput.required = value === NEW_FOLDER;
+  if (value === NEW_FOLDER) newFolderInput.focus();
+});
+newFolderInput.addEventListener('input', () => newFolderInput.setCustomValidity(''));
+document.getElementById('cancel-move-btn').addEventListener('click', () => moveSheet.close());
+document.getElementById('move-form').addEventListener('submit', event => {
+  const name = newFolderInput.value.trim();
+  if (moveFolder.value === NEW_FOLDER && (!name || name.startsWith('.') || /[/:\\]/.test(name))) {
+    event.preventDefault();
+    newFolderInput.setCustomValidity('Enter a name without slashes, colons, or a leading period.');
+    newFolderInput.reportValidity();
+  }
+});
+
+noteMenuMove.addEventListener('click', () => {
+  const note = menuNote;
+  closeLibraryMenus();
+  const here = note.path.split('/')[0] === note.path ? '' : note.path.split('/')[0];
+  moveFolder.setOptions([
+    { value: '', label: 'Notes (no folder)' },
+    ...libraryFolders.map(name => ({ value: name, label: name })),
+    { value: NEW_FOLDER, label: 'New folder…' }
+  ]);
+  moveFolder.value = here;
+  newFolderInput.value = '';
+  newFolderField.hidden = true;
+  newFolderInput.required = false;
+  moveSheet.returnValue = '';
+  moveSheet.addEventListener('close', async () => {
+    if (moveSheet.returnValue !== 'move') return;
+    const folder = moveFolder.value === NEW_FOLDER ? newFolderInput.value.trim() : moveFolder.value;
+    try {
+      await window.padAPI.moveNote(note.path, folder);
+      await refreshLibrary();
+    } catch (error) {
+      await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
+    }
+  }, { once: true });
+  moveSheet.showModal();
+  moveSheet.focus();
 });
 
 noteMenuAction.addEventListener('click', async () => {
@@ -820,7 +870,7 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {

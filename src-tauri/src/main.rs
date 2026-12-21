@@ -383,6 +383,38 @@ async fn rename_note(
 }
 
 #[tauri::command]
+async fn move_note(app: AppHandle, relative_path: PathBuf, folder: PathBuf) -> Result<(), String> {
+    use std::path::Component;
+    let plain = |path: &Path| {
+        path.components()
+            .all(|part| matches!(part, Component::Normal(name) if !name.to_string_lossy().starts_with('.')))
+    };
+    if !plain(&relative_path) || !plain(&folder) || !is_note(&relative_path) {
+        return Err("Choose a note and a folder inside your notes folder.".into());
+    }
+    let root = notes_folder(&app)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    ensure_local(root.join(&relative_path)).await?;
+    let source = root
+        .join(&relative_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !source.starts_with(&root) || !source.is_file() {
+        return Err("Choose a note from your notes folder.".into());
+    }
+    let target = root.join(&folder).join(source.file_name().unwrap());
+    if target == source {
+        return Ok(());
+    }
+    if target.exists() {
+        return Err("A note with that name already exists in that folder.".into());
+    }
+    fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
+    fs::rename(source, target).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn choose_notes_folder(window: WebviewWindow) -> Result<(), String> {
     let Some(folder) = window
         .dialog()
@@ -743,6 +775,7 @@ fn main() {
             list_notes,
             set_archived,
             rename_note,
+            move_note,
             icloud_status,
             set_icloud,
             choose_notes_folder,

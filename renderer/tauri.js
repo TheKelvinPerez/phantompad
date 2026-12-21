@@ -4,6 +4,7 @@ window.padAPI = {
   listNotes: archived => invoke('list_notes', { archived }),
   icloudStatus: () => invoke('icloud_status'),
   setIcloud: enabled => invoke('set_icloud', { enabled }),
+  moveNote: (relativePath, folder) => invoke('move_note', { relativePath, folder }),
   renameNote: (relativePath, newName) => invoke('rename_note', { relativePath, newName }),
   setArchived: (relativePath, archived) => invoke('set_archived', { relativePath, archived }),
   chooseNotesFolder: () => invoke('choose_notes_folder'),

@@ -55,6 +55,7 @@
     </section>
     <div id="note-menu" class="dropdown-menu note-menu" role="menu">
       <button class="menu-button" id="note-menu-rename" role="menuitem">Rename</button>
+      <button class="menu-button" id="note-menu-move" role="menuitem">Move to folder…</button>
       <button class="menu-button" id="note-menu-action" role="menuitem"></button>
     </div>
     <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
@@ -131,6 +132,21 @@
       </label>
       <p id="icloud-status" role="status"></p>
       <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
+    </dialog>
+    <dialog id="move-sheet" class="sheet" aria-labelledby="move-title">
+      <h2 id="move-title">Move note</h2>
+      <form id="move-form" method="dialog">
+        <div class="sheet-row">
+          <span id="move-folder-label">Move to</span>
+          <div class="select" id="move-folder" aria-labelledby="move-folder-label"></div>
+        </div>
+        <div id="new-folder-field" hidden>
+          <label for="new-folder-input">New folder name</label>
+          <input id="new-folder-input" class="name-field" maxlength="80" autocomplete="off">
+        </div>
+        <button class="primary" value="move">Move</button>
+        <button type="button" id="cancel-move-btn">Cancel <kbd>esc</kbd></button>
+      </form>
     </dialog>
     <dialog id="rename-sheet" class="sheet" aria-labelledby="rename-title">
       <h2 id="rename-title">Rename note</h2>
