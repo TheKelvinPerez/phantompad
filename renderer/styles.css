@@ -58,6 +58,10 @@ kbd .icon { width: 1.15em; height: 1.15em; stroke-width: 2.2; }
 [data-icon] { display: inline-flex; align-items: center; justify-content: center; }
 i, em { font-style: normal; }
 
+.title-bar { cursor: grab; }
+.title-bar button { cursor: pointer; }
+.title-bar:active, .title-bar:active * { cursor: grabbing !important; }
+.title-bar .dropdown-menu, .title-bar .dropdown-menu * { cursor: default !important; }
 .title-bar {
   user-select: none;
   -webkit-user-select: none;
