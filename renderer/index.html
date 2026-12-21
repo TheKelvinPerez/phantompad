@@ -14,6 +14,8 @@
       <div id="view-switch" hidden class="view-switch" data-tauri-drag-region role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
+        <button id="song-mode-btn" type="button" hidden aria-pressed="false" aria-controls="music-reader">Song sheet</button>
+        <button id="cue-mode-btn" type="button" hidden aria-pressed="false" aria-controls="music-reader">Cue</button>
       </div>
       <div class="window-controls" data-tauri-drag-region>
         <button id="appearance-btn" class="window-btn" title="Appearance" aria-label="Appearance"><span data-icon="contrast"></span></button>
@@ -32,6 +34,7 @@
         <button class="menu-button" id="save-btn" disabled>Save now <kbd>⌘S</kbd></button>
         <button class="menu-button" id="minimize-btn">Minimize <kbd>⌘M</kbd></button>
         <button class="menu-button" id="shortcuts-btn">Keyboard shortcuts</button>
+        <button class="menu-button" id="music-toggle" hidden aria-pressed="false">Enable Music Mode</button>
         <button class="menu-button" id="markdown-btn">Markdown cheat sheet</button>
       </div>
     </header>
@@ -194,6 +197,15 @@
     </aside>
     <textarea hidden id="editor" aria-label="Markdown editor" placeholder="Start writing…" spellcheck="false"></textarea>
     <article id="preview" aria-label="Markdown preview" tabindex="0" hidden></article>
+    <div id="lyric-commands" class="dropdown-menu show" hidden aria-label="Lyric section commands"></div>
+    <section id="music-reader" hidden aria-label="Lyrics">
+      <nav id="song-sections" aria-label="Song sections"></nav>
+      <div id="song-lyrics" tabindex="0"></div>
+      <div id="cue-actions" hidden>
+        <button id="cue-back" type="button">Previous line</button>
+        <button id="cue-next" type="button">Next line</button>
+      </div>
+    </section>
     <div id="status-bar" hidden class="status-bar">
       <span id="status-file" class="status-file">Untitled</span>
       <span id="status-meta" class="status-meta"></span>

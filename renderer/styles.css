@@ -372,3 +372,83 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 .switch:checked::after { transform: translateX(16px); }
 .switch:focus-visible { outline-offset: 2px; }
 .sheet-row .select { margin-left: auto; }
+
+@font-face {
+  font-family: Geist;
+  src: url("fonts/Geist.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+#editor.lyric-editor, #music-reader { font-family: Geist, sans-serif; }
+#editor.lyric-editor { font-size: 16px; }
+#music-reader {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 100% 0%, var(--hover), transparent 70%);
+}
+#song-sections, #cue-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  overflow-x: auto;
+}
+#song-sections { justify-content: safe center; border-bottom: 1px solid var(--line); }
+#song-sections button, #cue-actions button {
+  flex: none;
+  background: var(--control);
+  border-radius: 8px;
+  padding: 4px 9px;
+}
+#song-sections button[aria-pressed="true"], #cue-next:not(:disabled),
+#lyric-commands button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+#song-lyrics {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 23px;
+}
+#song-lyrics section + section { margin-top: 18px; }
+#song-lyrics h2 {
+  margin: 0 0 7px;
+  color: var(--accent);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+#song-lyrics p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#song-lyrics section p {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+#song-lyrics:has(.cue-current) { align-content: safe center; }
+#song-lyrics:has(.cue-current) p { margin: 8px 0; padding: 5px 12px; }
+#song-lyrics .cue-context { color: var(--secondary); font-size: 17px; }
+#song-lyrics .cue-current {
+  background: linear-gradient(90deg, var(--hover), transparent);
+  border-left: 3px solid var(--accent);
+  font-size: clamp(24px, 8vw, 34px);
+  font-weight: 650;
+  line-height: 1.15;
+}
+#song-lyrics small { color: var(--secondary); }
+#cue-actions { border-top: 1px solid var(--line); }
+#cue-actions button { flex: 1; }
+#cue-actions button:disabled { opacity: .45; }
+#lyric-commands { inset: auto 12px 32px 12px; max-height: 50%; overflow-y: auto; }
+@media (max-width: 330px) {
+  #view-switch button { padding-inline: 4px; }
+  .title-bar:has(#cue-mode-btn:not([hidden])) { grid-template-columns: auto 1fr auto; }
+  .title-bar:has(#cue-mode-btn:not([hidden])) .window-btn { min-width: 24px; }
+}

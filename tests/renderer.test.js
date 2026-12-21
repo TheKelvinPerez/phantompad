@@ -10,7 +10,7 @@ function setup(overrides = {}) {
     hidden: id === 'preview' || id === 'editor',
     setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
     handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
-    children: [], append(child) { this.children.push(child); },
+    children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     focus() {}, contains() { return false; }
@@ -409,4 +409,41 @@ test('folders can be created, renamed and archived from the filter pills', async
   await h.element('folder-menu-action').handlers.click();
   assert.deepEqual(calls, [['create', 'Songs'], ['rename', 'Imported', 'Songs'],
     ['archive', 'Empty', true]]);
+});
+
+test('Music Mode is opt-in and reads and cues the same draft without rewriting it', async () => {
+  const text = '## Verse 1\nFirst line\nSecond line\n\n[Hook]\nRepeat me\n';
+  const h = setup({ openFile: async () => ({ filePath: '/song.md', content: text }) });
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, true);
+  h.element('music-toggle').handlers.click();
+  h.element('song-mode-btn').handlers.click();
+  assert.equal(h.element('music-reader').hidden, false);
+  assert.deepEqual(h.element('song-sections').children.map(node => node.textContent),
+    ['Verse 1', 'Hook']);
+  assert.equal(h.element('song-lyrics').children[0].children[1].textContent,
+    'First line\nSecond line\n');
+  h.element('cue-mode-btn').handlers.click();
+  assert.equal(h.element('song-lyrics').children[1].textContent, 'First line');
+  h.element('cue-next').handlers.click();
+  h.element('cue-next').handlers.click();
+  assert.equal(h.element('song-lyrics').children[1].textContent, 'Repeat me');
+  h.element('edit-mode-btn').handlers.click();
+  assert.equal(h.element('editor').value, text);
+  assert.doesNotMatch(h.element('status-file').textContent, /•/);
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, true);
+});
+
+test('the Music Mode slash menu inserts a Markdown heading through the editor', async () => {
+  const h = setup({ openFile: async () => ({ filePath: '/song.md', content: '' }) });
+  await h.run('openFile()');
+  h.element('music-toggle').handlers.click();
+  h.element('editor').setSelectionRange(3, 3);
+  h.edit('/ho');
+  assert.equal(h.element('lyric-commands').children[0].textContent, 'Hook');
+  h.element('editor').handlers.keydown({
+    key: 'Enter', preventDefault() {}, stopPropagation() {}
+  });
+  assert.deepEqual(h.commands.at(-1), ['insertText', false, '## Hook\n']);
 });

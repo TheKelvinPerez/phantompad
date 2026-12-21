@@ -11,6 +11,11 @@ let isWindowFocused = document.hasFocus();
 let pendingSave = null;
 let changingFile = false;
 let isPreview = false;
+let musicEnabled = false;
+let musicView = '';
+let sectionIndex = 0;
+let cueIndex = 0;
+let commandIndex = 0;
 let previewRender = 0;
 let libraryLoad = 0;
 let editorScroll = 0;
@@ -43,6 +48,19 @@ const editor = document.getElementById('editor');
 const preview = document.getElementById('preview');
 const editModeBtn = document.getElementById('edit-mode-btn');
 const previewModeBtn = document.getElementById('preview-mode-btn');
+const musicToggle = document.getElementById('music-toggle');
+const songModeBtn = document.getElementById('song-mode-btn');
+const cueModeBtn = document.getElementById('cue-mode-btn');
+const musicReader = document.getElementById('music-reader');
+const songSections = document.getElementById('song-sections');
+const songLyrics = document.getElementById('song-lyrics');
+const cueActions = document.getElementById('cue-actions');
+const cueBack = document.getElementById('cue-back');
+const cueNext = document.getElementById('cue-next');
+const lyricCommands = document.getElementById('lyric-commands');
+const lyricLabels = [
+  'Verse', 'Pre-Chorus', 'Chorus', 'Hook', 'Bridge', 'Intro', 'Outro'
+];
 const opacitySlider = document.getElementById('opacity-slider');
 const opacityValue = document.getElementById('opacity-value');
 const dimToggle = document.getElementById('dim-toggle');
@@ -276,7 +294,9 @@ async function refreshPreview() {
 }
 
 editModeBtn.addEventListener('click', () => {
-  if (!isPreview) return;
+  if (!isPreview && !musicView) return;
+  musicView = '';
+  syncMusicControls();
   isPreview = false;
   preview.hidden = true;
   editor.hidden = false;
@@ -288,6 +308,8 @@ editModeBtn.addEventListener('click', () => {
 
 previewModeBtn.addEventListener('click', async () => {
   if (isPreview) return;
+  if (musicView) editModeBtn.click();
+  lyricCommands.hidden = true;
   isPreview = true;
   editorScroll = editor.scrollTop;
   editor.hidden = true;
@@ -296,6 +318,191 @@ previewModeBtn.addEventListener('click', async () => {
   editModeBtn.setAttribute('aria-pressed', 'false');
   await refreshPreview();
 });
+
+function syncMusicControls() {
+  musicToggle.hidden = !library.hidden;
+  musicToggle.textContent = musicEnabled ? 'Disable Music Mode' : 'Enable Music Mode';
+  musicToggle.setAttribute('aria-pressed', String(musicEnabled));
+  previewModeBtn.hidden = musicEnabled;
+  songModeBtn.hidden = cueModeBtn.hidden = !musicEnabled;
+  songModeBtn.setAttribute('aria-pressed', String(musicView === 'sheet'));
+  cueModeBtn.setAttribute('aria-pressed', String(musicView === 'cue'));
+  musicReader.hidden = !musicView;
+  editor.classList[musicEnabled ? 'add' : 'remove']('lyric-editor');
+}
+
+function readLyricSections() {
+  const sections = [{ name: 'Lyrics', lines: [] }];
+  let fence = '';
+  for (const line of editor.value.split(/\r?\n/)) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!fence && marker) fence = marker[1];
+    else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+      fence = '';
+    } else if (!fence) {
+      const heading = line.match(/^ {0,3}#{2,6} +(.+?) *#* *$/);
+      const label = line.match(/^\[([\w -]+)\] *$/)?.[1];
+      if (heading || label && lyricLabels.some(name =>
+        new RegExp(`^${name}(?: \\d+)?$`, 'i').test(label))) {
+        sections.push({ name: heading?.[1] ?? label, lines: [] });
+        continue;
+      }
+    }
+    sections.at(-1).lines.push(line);
+  }
+  if (sections.length > 1 && !sections[0].lines.join('').trim()) sections.shift();
+  return sections;
+}
+
+function renderMusic() {
+  const sections = readLyricSections();
+  sectionIndex = Math.min(sectionIndex, sections.length - 1);
+  songSections.replaceChildren();
+  songLyrics.replaceChildren();
+  cueActions.hidden = musicView !== 'cue';
+  const blocks = [];
+  for (const [index, section] of sections.entries()) {
+    const jump = document.createElement('button');
+    jump.textContent = section.name;
+    jump.setAttribute('aria-pressed', String(index === sectionIndex));
+    jump.addEventListener('click', () => {
+      sectionIndex = index;
+      cueIndex = 0;
+      if (musicView === 'cue') {
+        renderMusic();
+        songLyrics.focus();
+      } else {
+        for (const [i, button] of Array.from(songSections.children).entries()) {
+          button.setAttribute('aria-pressed', String(i === sectionIndex));
+        }
+        songLyrics.scrollTop = blocks[index].offsetTop;
+      }
+    });
+    songSections.append(jump);
+    if (musicView === 'sheet') {
+      const block = document.createElement('section');
+      const title = document.createElement('h2');
+      title.textContent = section.name;
+      const lyrics = document.createElement('p');
+      lyrics.textContent = section.lines.join('\n');
+      block.append(title, lyrics);
+      songLyrics.append(block);
+      blocks.push(block);
+    }
+  }
+  if (musicView !== 'cue') return;
+  const lines = sections[sectionIndex].lines.filter(line => line.trim());
+  cueIndex = Math.min(cueIndex, Math.max(0, lines.length - 1));
+  const title = document.createElement('h2');
+  title.textContent = lines.length
+    ? `${sections[sectionIndex].name} · line ${cueIndex + 1} of ${lines.length}`
+    : sections[sectionIndex].name;
+  songLyrics.append(title);
+  for (const offset of [-1, 0, 1]) {
+    const line = lines[cueIndex + offset];
+    if (offset && !line) continue;
+    const lyric = document.createElement('p');
+    lyric.classList.add(offset ? 'cue-context' : 'cue-current');
+    lyric.textContent = line ?? 'Write lyrics to start cueing.';
+    songLyrics.append(lyric);
+  }
+  const next = sections[sectionIndex + 1];
+  if (next) {
+    const upcoming = document.createElement('small');
+    upcoming.textContent = `Up next · ${next.name}`;
+    songLyrics.append(upcoming);
+  }
+  cueBack.disabled = cueIndex === 0 && sectionIndex === 0;
+  cueNext.disabled = cueIndex >= lines.length - 1 && !next;
+}
+
+function stepCue(direction) {
+  const sections = readLyricSections();
+  const count = index => sections[index].lines.filter(line => line.trim()).length;
+  const target = cueIndex + direction;
+  if (target >= 0 && target < count(sectionIndex)) cueIndex = target;
+  else if (sections[sectionIndex + direction]) {
+    sectionIndex += direction;
+    cueIndex = direction > 0 ? 0 : Math.max(0, count(sectionIndex) - 1);
+  }
+  renderMusic();
+}
+
+function openMusicView(view) {
+  if (!musicView) editorScroll = editor.scrollTop;
+  musicView = view;
+  isPreview = false;
+  editor.hidden = preview.hidden = lyricCommands.hidden = true;
+  editModeBtn.setAttribute('aria-pressed', 'false');
+  previewModeBtn.setAttribute('aria-pressed', 'false');
+  syncMusicControls();
+  cueActions.hidden = view !== 'cue';
+  renderMusic();
+  songLyrics.scrollTop = 0;
+  songLyrics.focus();
+}
+
+musicToggle.addEventListener('click', () => {
+  if (!library.hidden) return;
+  musicEnabled = !musicEnabled;
+  if (isPreview || musicView) editModeBtn.click();
+  lyricCommands.hidden = true;
+  syncMusicControls();
+  dropdownMenu.classList.remove('show');
+  menuBtn.setAttribute('aria-expanded', 'false');
+  editor.focus();
+});
+songModeBtn.addEventListener('click', () => openMusicView('sheet'));
+cueModeBtn.addEventListener('click', () => openMusicView('cue'));
+cueBack.addEventListener('click', () => stepCue(-1));
+cueNext.addEventListener('click', () => stepCue(1));
+musicReader.addEventListener('keydown', event => {
+  if (musicView !== 'cue' || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  stepCue(event.key === 'ArrowDown' ? 1 : -1);
+});
+
+function lyricCommandMatch() {
+  const caret = editor.selectionStart;
+  const start = caret ? editor.value.lastIndexOf('\n', caret - 1) + 1 : 0;
+  const command = editor.value.slice(start, caret).match(/^\/([a-z -]*)$/i);
+  if (caret !== editor.selectionEnd || !command || /[^\s]/.test(
+    editor.value.slice(caret).split('\n', 1)[0]
+  )) return null;
+  return {
+    start, caret,
+    labels: lyricLabels.filter(label => label.toLowerCase().startsWith(command[1].toLowerCase()))
+  };
+}
+
+function insertLyricHeading(label) {
+  const match = lyricCommandMatch();
+  if (!match) return;
+  editor.focus();
+  const lineBreak = editor.value.indexOf('\n', match.caret);
+  const end = lineBreak < 0 ? editor.value.length : lineBreak + 1;
+  editor.setSelectionRange(match.start, end);
+  document.execCommand('insertText', false, `## ${label}\n`);
+  lyricCommands.hidden = true;
+}
+
+function showLyricCommands(reset) {
+  const match = lyricCommandMatch();
+  lyricCommands.hidden = !match?.labels.length;
+  if (lyricCommands.hidden) return;
+  if (reset) commandIndex = 0;
+  lyricCommands.replaceChildren();
+  for (const [index, label] of match.labels.entries()) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.classList.add('menu-button');
+    button.setAttribute('aria-pressed', String(index === commandIndex));
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => insertLyricHeading(label));
+    lyricCommands.append(button);
+  }
+}
 
 preview.addEventListener('click', async event => {
   const link = event.target.closest('a[href]');
@@ -315,6 +522,7 @@ preview.addEventListener('click', async event => {
 editor.addEventListener('input', () => {
   hasUnsavedChanges = true;
   updateStatus();
+  if (musicEnabled) showLyricCommands(true);
 });
 
 async function confirmReplace(useNativeDialog = false) {
@@ -511,7 +719,14 @@ function showLibrary(show) {
   folderBtn.hidden = !show;
   if (show) externalNote.hidden = true;
   allNotesBtn.hidden = viewSwitch.hidden = statusBar.hidden = show;
-  editor.hidden = show || isPreview;
+  if (show) {
+    musicEnabled = false;
+    musicView = '';
+    sectionIndex = cueIndex = 0;
+    lyricCommands.hidden = true;
+  }
+  syncMusicControls();
+  editor.hidden = show || isPreview || Boolean(musicView);
   preview.hidden = show || !isPreview;
   if (!show) (isPreview ? preview : editor).focus();
 }
@@ -523,6 +738,10 @@ async function openFile(pickFile = window.padAPI.openFile) {
     if (!await confirmReplace()) return;
     const result = await pickFile();
     if (result) {
+      if (musicView) editModeBtn.click();
+      musicEnabled = false;
+      sectionIndex = cueIndex = 0;
+      lyricCommands.hidden = true;
       editor.value = result.content;
       editorScroll = preview.scrollTop = 0;
       currentFilePath = result.filePath;
@@ -1036,7 +1255,25 @@ hideBtn.addEventListener('click', () => {
 // Keyboard shortcuts
 // ---------------------------------------------------------------------------
 
+editor.addEventListener('blur', () => { lyricCommands.hidden = true; });
+editor.addEventListener('click', () => { lyricCommands.hidden = true; });
 editor.addEventListener('keydown', (e) => {
+  if (!lyricCommands.hidden && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const match = lyricCommandMatch();
+    if (match?.labels.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Enter') insertLyricHeading(match.labels[commandIndex]);
+      else if (e.key === 'Escape') lyricCommands.hidden = true;
+      else {
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        commandIndex = (commandIndex + step + match.labels.length) % match.labels.length;
+        showLyricCommands(false);
+      }
+      return;
+    }
+    if (e.key.startsWith('Arrow')) lyricCommands.hidden = true;
+  }
   if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   e.preventDefault();
   // The webview's editing command preserves selection replacement and undo history.
@@ -1075,7 +1312,8 @@ document.addEventListener('keydown', async (e) => {
     }
     if (e.key === 'e' && library.hidden) {
       e.preventDefault();
-      (isPreview ? editModeBtn : previewModeBtn).click();
+      (musicEnabled ? (musicView ? editModeBtn : songModeBtn)
+        : (isPreview ? editModeBtn : previewModeBtn)).click();
     }
     if (e.key === '[' && library.hidden) {
       e.preventDefault();
