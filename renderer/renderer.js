@@ -12,9 +12,18 @@ let pendingSave = null;
 let changingFile = false;
 let isPreview = false;
 let previewRender = 0;
+let libraryLoad = 0;
 let editorScroll = 0;
 
 // DOM
+const library = document.getElementById('library');
+const allNotesBtn = document.getElementById('all-notes-btn');
+const folderBtn = document.getElementById('folder-btn');
+const noteList = document.getElementById('note-list');
+const libraryFolder = document.getElementById('library-folder');
+const libraryMessage = document.getElementById('library-message');
+const viewSwitch = document.getElementById('view-switch');
+const statusBar = document.getElementById('status-bar');
 const editor = document.getElementById('editor');
 const preview = document.getElementById('preview');
 const editModeBtn = document.getElementById('edit-mode-btn');
@@ -195,18 +204,54 @@ async function confirmReplace() {
   return false;
 }
 
-async function openFile() {
+async function refreshLibrary() {
+  const load = ++libraryLoad;
+  noteList.replaceChildren();
+  libraryMessage.textContent = 'Loading notes…';
+  libraryFolder.textContent = '';
+  try {
+    const { folder, notes } = await window.padAPI.listNotes();
+    if (load !== libraryLoad) return;
+    libraryFolder.textContent = folder;
+    for (const path of notes) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'library-button note-row';
+      button.textContent = path;
+      button.addEventListener('click', () => openFile(() => window.padAPI.openNote(path)));
+      item.append(button);
+      noteList.append(item);
+    }
+    libraryMessage.textContent = notes.length ? '' : 'No notes in this folder yet.';
+  } catch (error) {
+    if (load !== libraryLoad) return;
+    libraryMessage.textContent = `Could not load notes: ${error.message ?? error}`;
+  }
+}
+
+function showLibrary(show) {
+  library.hidden = !show;
+  saveBtn.disabled = show;
+  allNotesBtn.hidden = viewSwitch.hidden = statusBar.hidden = show;
+  editor.hidden = show || isPreview;
+  preview.hidden = show || !isPreview;
+  if (!show) (isPreview ? preview : editor).focus();
+}
+
+async function openFile(pickFile = window.padAPI.openFile) {
   if (changingFile) return;
   changingFile = true;
   try {
     if (!await confirmReplace()) return;
-    const result = await window.padAPI.openFile();
+    const result = await pickFile();
     if (result) {
       editor.value = result.content;
       editorScroll = preview.scrollTop = 0;
       currentFilePath = result.filePath;
       hasUnsavedChanges = false;
       startAutoSave();
+      showLibrary(false);
       updateStatus();
     }
   } catch (error) {
@@ -251,8 +296,8 @@ async function newFile() {
     hasUnsavedChanges = false;
     stopAutoSave();
     updateStatus();
+    showLibrary(false);
     if (isPreview) editModeBtn.click();
-    else editor.focus();
   } finally {
     changingFile = false;
     dropdownMenu.classList.remove('show');
@@ -275,9 +320,39 @@ function stopAutoSave() {
   }
 }
 
-openBtn.addEventListener('click', openFile);
+openBtn.addEventListener('click', () => openFile());
+document.getElementById('library-open-btn').addEventListener('click', () => openFile());
+document.getElementById('library-new-btn').addEventListener('click', newFile);
+allNotesBtn.addEventListener('click', async () => {
+  if (changingFile) return;
+  changingFile = true;
+  try {
+    if (!await confirmReplace()) return;
+    editor.value = '';
+    currentFilePath = null;
+    hasUnsavedChanges = false;
+    stopAutoSave();
+    showLibrary(true);
+    document.getElementById('library-new-btn').focus();
+    await refreshLibrary();
+  } finally {
+    changingFile = false;
+  }
+});
+folderBtn.addEventListener('click', async () => {
+  if (changingFile) return;
+  changingFile = true;
+  try {
+    await window.padAPI.chooseNotesFolder();
+    await refreshLibrary();
+  } catch (error) {
+    await window.padAPI.showError(`Could not choose the folder: ${error.message ?? error}`);
+  } finally {
+    changingFile = false;
+  }
+});
 saveBtn.addEventListener('click', async () => {
-  await saveFile();
+  if (library.hidden && !changingFile) await saveFile();
   dropdownMenu.classList.remove('show');
 });
 newBtn.addEventListener('click', newFile);
@@ -347,7 +422,7 @@ document.addEventListener('keydown', async (e) => {
   // Cmd+S / Ctrl+S - Save
   if ((e.metaKey || e.ctrlKey) && e.key === 's') {
     e.preventDefault();
-    await saveFile();
+    if (library.hidden && !changingFile) await saveFile();
   }
   // Cmd+N / Ctrl+N - New
   if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
@@ -387,4 +462,4 @@ window.padAPI.onQuitRequest(requestQuit);
 
 initTheme();
 updateStatus();
-editor.focus();
+void refreshLibrary();

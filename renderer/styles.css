@@ -341,3 +341,55 @@ body.dark-mode #preview { color: #eee; }
 #preview table { border-collapse: collapse; }
 #preview :is(th, td) { border: 1px solid rgba(135, 135, 145, 0.55); padding: 0.25em 0.5em; }
 #preview em, #preview i { font-style: normal; font-weight: 600; }
+
+#library {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+  color: #202027;
+  font: 13px system-ui, sans-serif;
+}
+
+body.dark-mode #library { color: #eee; }
+
+.library-heading, .library-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library-heading { justify-content: space-between; margin-bottom: 10px; }
+.library-heading h1 { font-size: 22px; margin: 0; }
+
+.library-button {
+  border: 1px solid rgba(128, 128, 140, 0.35);
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: inherit;
+  background: rgba(128, 128, 140, 0.12);
+  font: inherit;
+  cursor: pointer;
+}
+
+.library-button:hover { background: rgba(128, 128, 140, 0.25); }
+.library-button.primary { background: #3b51aa; color: white; font-weight: 600; }
+.library-button.primary:hover { background: #304390; }
+
+.library-folder {
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+#library-message:empty { display: none; }
+.note-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.note-list li + li { margin-top: 4px; }
+
+.note-row {
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+}

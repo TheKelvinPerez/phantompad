@@ -5,14 +5,18 @@ const vm = require('node:vm');
 
 function setup(overrides = {}) {
   const elements = new Map();
+  const node = (id = '') => ({
+    value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
+    hidden: id === 'preview' || id === 'editor',
+    setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+    handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
+    children: [], append(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    focus() {}, contains() { return false; }
+  });
   const element = id => {
-    if (!elements.has(id)) elements.set(id, {
-      value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
-      hidden: id === 'preview', setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-      handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
-      setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-      focus() {}, contains() { return false; }
-    });
+    if (!elements.has(id)) elements.set(id, node(id));
     return elements.get(id);
   };
   const commands = [];
@@ -20,13 +24,14 @@ function setup(overrides = {}) {
   let requestQuit;
   const errors = [];
   const api = {
+    listNotes: async () => ({ folder: '/notes', notes: [] }),
     openFile: async () => null, saveFile: async () => '/note.md',
     confirmUnsaved: async () => 'cancel', showError: async message => errors.push(message),
     onQuitRequest: handler => requestQuit = handler,
     ...overrides
   };
   const context = vm.createContext({
-    document: { getElementById: element, body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
+    document: { getElementById: element, createElement: () => node(), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
     window: { padAPI: api, addEventListener() {} },
     localStorage: { getItem: () => null, setItem() {} },
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, console
@@ -157,4 +162,34 @@ test('Quit waits for the unsaved note decision and saves before exiting', async 
   decision = 'save';
   await h.quit();
   assert.deepEqual(actions, ['# Keep this', 'quit']);
+});
+
+test('startup lists existing notes and the library protects a draft on return', async () => {
+  let decision = 'cancel';
+  const h = setup({
+    listNotes: async () => ({ folder: '/notes', notes: ['Work/Ideas.md'] }),
+    openNote: async path => ({ filePath: `/notes/${path}`, content: '# Ideas' }),
+    confirmUnsaved: async () => decision
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const editor = h.element('editor');
+  const library = h.element('library');
+  const note = h.element('note-list').children[0].children[0];
+  assert.equal(note.textContent, 'Work/Ideas.md');
+  assert.equal(editor.hidden, true);
+  await note.handlers.click();
+  assert.equal(library.hidden, true);
+  assert.equal(editor.value, '# Ideas');
+
+  h.edit('# New ideas');
+  await h.element('all-notes-btn').handlers.click();
+  assert.equal(library.hidden, true);
+  assert.equal(editor.value, '# New ideas');
+
+  decision = 'discard';
+  await h.element('all-notes-btn').handlers.click();
+  assert.equal(library.hidden, false);
+  await h.element('library-new-btn').handlers.click();
+  assert.equal(editor.hidden, false);
+  assert.equal(editor.value, '');
 });

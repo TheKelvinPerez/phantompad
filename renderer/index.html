@@ -31,9 +31,10 @@
         </button>
         <button class="menu-button" id="new-btn">New Note (Cmd+N)</button>
         <button class="menu-button" id="open-btn">Open File (Cmd+O)</button>
-        <button class="menu-button" id="save-btn">Save (Cmd+S)</button>
+        <button class="menu-button" id="save-btn" disabled>Save (Cmd+S)</button>
       </div>
-      <div class="view-switch" role="group" aria-label="Note view">
+      <button id="all-notes-btn" class="library-button" hidden>‹ All Notes</button>
+      <div id="view-switch" hidden class="view-switch" role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Edit</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
       </div>
@@ -42,9 +43,22 @@
         <button id="hide-btn" class="window-btn close" title="Hide pad">✕</button>
       </div>
     </div>
-    <textarea id="editor" aria-label="Markdown editor" placeholder="Start writing markdown..." spellcheck="false"></textarea>
+    <section id="library" aria-labelledby="library-heading">
+      <div class="library-heading">
+        <h1 id="library-heading">All Notes</h1>
+        <button id="library-new-btn" class="library-button primary">+ New Note</button>
+      </div>
+      <div class="library-actions">
+        <button id="folder-btn" class="library-button">Choose Folder…</button>
+        <button id="library-open-btn" class="library-button">Open File…</button>
+      </div>
+      <p id="library-folder" class="library-folder"></p>
+      <p id="library-message" role="status">Loading notes…</p>
+      <ul id="note-list" class="note-list"></ul>
+    </section>
+    <textarea hidden id="editor" aria-label="Markdown editor" placeholder="Start writing markdown..." spellcheck="false"></textarea>
     <article id="preview" aria-label="Markdown preview" tabindex="0" hidden></article>
-    <div id="status-bar" class="status-bar">
+    <div id="status-bar" hidden class="status-bar">
       <span id="status-file" class="status-file">Untitled</span>
       <span id="status-meta" class="status-meta"></span>
     </div>

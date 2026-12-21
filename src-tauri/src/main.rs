@@ -1,4 +1,8 @@
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
@@ -17,6 +21,109 @@ struct SelectedFile(Mutex<Option<PathBuf>>);
 struct Note {
     file_path: PathBuf,
     content: String,
+}
+
+fn notes_config(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?)
+}
+
+fn notes_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    let config = notes_config(app)?;
+    match fs::read_to_string(config.join("notes-folder")) {
+        Ok(path) => Ok(PathBuf::from(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let folder = config.join("Notes");
+            fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            Ok(folder)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn is_note(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["md", "markdown", "txt"]
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        })
+}
+
+#[derive(serde::Serialize)]
+struct Library {
+    folder: PathBuf,
+    notes: Vec<PathBuf>,
+}
+
+#[tauri::command]
+async fn list_notes(app: AppHandle) -> Result<Library, String> {
+    let folder = notes_folder(&app)?;
+    let mut notes = Vec::new();
+    let mut folders = vec![folder.clone()];
+    while let Some(directory) = folders.pop() {
+        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            let path = entry.path();
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() && is_note(&path) && path.to_str().is_some() {
+                notes.push(path.strip_prefix(&folder).unwrap().to_owned());
+            }
+        }
+    }
+    notes.sort();
+    Ok(Library { folder, notes })
+}
+
+#[tauri::command]
+async fn choose_notes_folder(window: WebviewWindow) -> Result<(), String> {
+    let Some(folder) = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .blocking_pick_folder()
+    else {
+        return Ok(());
+    };
+    let folder = folder.into_path().map_err(|error| error.to_string())?;
+    let folder = folder.canonicalize().map_err(|error| error.to_string())?;
+    let folder = folder
+        .to_str()
+        .ok_or("This folder name is not valid Unicode.")?;
+    let config = notes_config(window.app_handle())?;
+    fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+    fs::write(config.join("notes-folder.tmp"), folder).map_err(|error| error.to_string())?;
+    fs::rename(config.join("notes-folder.tmp"), config.join("notes-folder"))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn open_note(
+    app: AppHandle,
+    selected: State<'_, SelectedFile>,
+    relative_path: PathBuf,
+) -> Result<Option<Note>, String> {
+    let folder = notes_folder(&app)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let file_path = folder
+        .join(relative_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !file_path.starts_with(&folder) || !is_note(&file_path) || !file_path.is_file() {
+        return Err("Choose a note from your notes folder.".into());
+    }
+    let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
+    *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
+    Ok(Some(Note { file_path, content }))
 }
 
 #[tauri::command]
@@ -61,15 +168,17 @@ async fn save_file(
             path
         }
         None => {
-            let Some(path) = window
+            let mut dialog = window
                 .dialog()
                 .file()
                 .set_parent(&window)
                 .set_file_name("Untitled.md")
                 .add_filter("Markdown", &["md", "markdown"])
-                .add_filter("Plain Text", &["txt"])
-                .blocking_save_file()
-            else {
+                .add_filter("Plain Text", &["txt"]);
+            if let Ok(folder) = notes_folder(window.app_handle()) {
+                dialog = dialog.set_directory(folder);
+            }
+            let Some(path) = dialog.blocking_save_file() else {
                 return Ok(None);
             };
             path.into_path().map_err(|error| error.to_string())?
@@ -279,6 +388,9 @@ fn main() {
         )
         .manage(SelectedFile::default())
         .invoke_handler(tauri::generate_handler![
+            list_notes,
+            choose_notes_folder,
+            open_note,
             open_file,
             save_file,
             confirm_unsaved,
