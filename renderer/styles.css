@@ -117,7 +117,11 @@ i, em { font-style: normal; }
 .search-field:focus-within { outline: 1px solid var(--accent); }
 .search-field input { width: 100%; min-width: 0; border: 0; background: transparent; outline: 0; color: var(--ink); }
 .search-field input::placeholder, #editor::placeholder { color: var(--muted); }
-.folder-filters { display: flex; gap: 6px; overflow-x: auto; padding: 9px 0 2px; }
+.folder-filters { display: flex; gap: 6px; overflow-x: auto; padding: 9px 0 10px; }
+.folder-filters::-webkit-scrollbar { height: 3px; }
+.folder-filters::-webkit-scrollbar-track { background: transparent; }
+.folder-filters::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--hover); }
+.folder-filters::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .folder-filters button { flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--secondary); background: transparent; font-size: 12px; }
 .folder-filters button[aria-pressed="true"] { background: var(--hover); color: var(--accent); }
 .library-results { flex: 1; min-height: 0; padding: 0 6px; overflow: auto; }
