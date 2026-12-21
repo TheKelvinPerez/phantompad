@@ -2,6 +2,7 @@
 //
 // State
 let currentFilePath = null;
+let currentFileId = null;
 let autoSaveInterval = null;
 let hasUnsavedChanges = false;
 let isDarkMode = false;
@@ -319,11 +320,31 @@ previewModeBtn.addEventListener('click', async () => {
   await refreshPreview();
 });
 
-function musicPreference(path) {
+function musicPreference(path, fileId) {
   if (!path) return false;
-  const saved = localStorage.getItem(`music-mode:${path}`);
+  const pathKey = `music-mode:${path}`;
+  const saved = localStorage.getItem(pathKey);
+  if (fileId) {
+    const idKey = `music-mode-id:${fileId}`;
+    const byId = localStorage.getItem(idKey);
+    if (saved !== null) {
+      if (byId === null) localStorage.setItem(idKey, saved);
+      localStorage.removeItem(pathKey);
+    }
+    if (byId !== null) return byId === 'true';
+  }
   if (saved !== null) return saved === 'true';
   return path.split(/[\\/]/).slice(0, -1).some(folder => folder.toLowerCase() === 'songs');
+}
+
+function migrateRelocatedMusicPreference({ previousPath, filePath, fileId }) {
+  const previousKey = `music-mode:${previousPath}`;
+  const saved = localStorage.getItem(previousKey);
+  if (saved === null) return;
+  const key = fileId ? `music-mode-id:${fileId}` : `music-mode:${filePath}`;
+  if (key === previousKey) return;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, saved);
+  localStorage.removeItem(previousKey);
 }
 
 function syncMusicControls() {
@@ -466,7 +487,10 @@ function openMusicView(view) {
 musicToggle.addEventListener('click', () => {
   if (!library.hidden) return;
   musicEnabled = !musicEnabled;
-  if (currentFilePath) localStorage.setItem(`music-mode:${currentFilePath}`, String(musicEnabled));
+  if (currentFilePath) {
+    const key = currentFileId ? `music-mode-id:${currentFileId}` : `music-mode:${currentFilePath}`;
+    localStorage.setItem(key, String(musicEnabled));
+  }
   if (isPreview || musicView) editModeBtn.click();
   lyricCommands.hidden = true;
   syncMusicControls();
@@ -761,7 +785,8 @@ async function openFile(pickFile = window.padAPI.openFile) {
     const result = await pickFile();
     if (result) {
       if (musicView) editModeBtn.click();
-      musicEnabled = musicPreference(result.filePath);
+      currentFileId = result.fileId ?? null;
+      musicEnabled = musicPreference(result.filePath, currentFileId);
       if (musicEnabled && isPreview) editModeBtn.click();
       sectionIndex = cueIndex = 0;
       lyricCommands.hidden = true;
@@ -853,6 +878,7 @@ function saveFile(copy = false) {
       if (!filePath) return false;
       currentFilePath = filePath;
       if (filePath !== existingPath) {
+        currentFileId = null;
         if (musicEnabled) localStorage.setItem(`music-mode:${filePath}`, 'true');
         musicEnabled = musicPreference(filePath);
         if (musicEnabled && isPreview) editModeBtn.click();
@@ -908,6 +934,7 @@ allNotesBtn.addEventListener('click', async () => {
     if (!await confirmReplace()) return;
     editor.value = '';
     currentFilePath = null;
+    currentFileId = null;
     externalNote.hidden = true;
     hasUnsavedChanges = false;
     stopAutoSave();
@@ -1068,7 +1095,8 @@ noteMenuRename.addEventListener('click', () => {
   renameSheet.addEventListener('close', async () => {
     if (renameSheet.returnValue !== 'rename') return;
     try {
-      await window.padAPI.renameNote(note.path, renameInput.value);
+      const moved = await window.padAPI.renameNote(note.path, renameInput.value);
+      if (moved) migrateRelocatedMusicPreference(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not rename the note: ${error.message ?? error}`);
@@ -1116,7 +1144,8 @@ noteMenuMove.addEventListener('click', () => {
     if (moveSheet.returnValue !== 'move') return;
     const folder = moveFolder.value === NEW_FOLDER ? newFolderInput.value.trim() : moveFolder.value;
     try {
-      await window.padAPI.moveNote(note.path, folder);
+      const moved = await window.padAPI.moveNote(note.path, folder);
+      if (moved) migrateRelocatedMusicPreference(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);

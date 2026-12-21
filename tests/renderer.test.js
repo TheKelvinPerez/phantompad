@@ -36,7 +36,8 @@ function setup(overrides = {}, preferences = new Map()) {
     document: { getElementById: element, createElement: () => node(), body: element('body'), addEventListener() {}, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
     window: { padAPI: api, addEventListener() {} },
     localStorage: { getItem: key => preferences.get(key) ?? null,
-      setItem: (key, value) => preferences.set(key, String(value)) },
+      setItem: (key, value) => preferences.set(key, String(value)),
+      removeItem: key => preferences.delete(key) },
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, console
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
@@ -494,4 +495,29 @@ test('an archive-only draft does not expose the scratch section or cue controls'
   assert.equal(h.element('song-sections').children.length, 0);
   assert.equal(h.element('cue-actions').hidden, true);
   assert.equal(h.element('song-lyrics').textContent, 'Add lyrics outside Archive in Write.');
+});
+
+
+test('Music Mode follows the same file when its path changes', async () => {
+  const preferences = new Map([['music-mode:/notes/First.md', 'true']]);
+  let filePath = '/notes/First.md';
+  let fileId = 'volume:inode:created';
+  const h = setup({
+    openFile: async () => ({ filePath, fileId, content: '' })
+  }, preferences);
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, false);
+  assert.equal(preferences.has('music-mode:/notes/First.md'), false);
+
+  filePath = '/notes/Projects/Renamed.md';
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, false);
+  h.element('music-toggle').handlers.click();
+
+  filePath = '/notes/Songs/Renamed.md';
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, true);
+  fileId = 'volume:other-inode:created';
+  await h.run('openFile()');
+  assert.equal(h.element('song-mode-btn').hidden, false);
 });

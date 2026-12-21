@@ -22,9 +22,31 @@ struct SelectedFile(Mutex<Option<PathBuf>>);
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Note {
+    file_id: Option<String>,
     file_path: PathBuf,
     content: String,
     outside_library: bool,
+}
+
+// A rename on the same filesystem preserves the inode and creation time.
+#[cfg(unix)]
+fn note_file_id(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::UNIX_EPOCH;
+
+    let metadata = fs::metadata(path).ok()?;
+    let created = metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!(
+        "{}:{}:{}",
+        metadata.dev(),
+        metadata.ino(),
+        created.as_nanos()
+    ))
+}
+
+#[cfg(not(unix))]
+fn note_file_id(_path: &std::path::Path) -> Option<String> {
+    None
 }
 
 fn notes_config(app: &AppHandle) -> Result<PathBuf, String> {
@@ -384,6 +406,7 @@ async fn create_note(
     fs::write(&file_path, "").map_err(|error| error.to_string())?;
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
     Ok(Some(Note {
+        file_id: note_file_id(&file_path),
         file_path,
         content: String::new(),
         outside_library: false,
@@ -467,12 +490,31 @@ async fn set_archived(
     fs::rename(source, target).map_err(|error| error.to_string())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RelocatedNote {
+    previous_path: PathBuf,
+    file_path: PathBuf,
+    file_id: Option<String>,
+}
+
+fn relocate_note(previous_path: PathBuf, file_path: PathBuf) -> Result<RelocatedNote, String> {
+    if previous_path != file_path {
+        fs::rename(&previous_path, &file_path).map_err(|error| error.to_string())?;
+    }
+    Ok(RelocatedNote {
+        file_id: note_file_id(&file_path),
+        previous_path,
+        file_path,
+    })
+}
+
 #[tauri::command]
 async fn rename_note(
     app: AppHandle,
     relative_path: PathBuf,
     new_name: String,
-) -> Result<(), String> {
+) -> Result<RelocatedNote, String> {
     use std::path::Component;
     let name = new_name.trim();
     if name.is_empty()
@@ -505,11 +547,15 @@ async fn rename_note(
     if target != source && target.exists() {
         return Err("A note with that name already exists here.".into());
     }
-    fs::rename(source, target).map_err(|error| error.to_string())
+    relocate_note(source, target)
 }
 
 #[tauri::command]
-async fn move_note(app: AppHandle, relative_path: PathBuf, folder: PathBuf) -> Result<(), String> {
+async fn move_note(
+    app: AppHandle,
+    relative_path: PathBuf,
+    folder: PathBuf,
+) -> Result<RelocatedNote, String> {
     if !plain_path(&relative_path) || !plain_path(&folder) || !is_note(&relative_path) {
         return Err("Choose a note and a folder inside your notes folder.".into());
     }
@@ -526,13 +572,13 @@ async fn move_note(app: AppHandle, relative_path: PathBuf, folder: PathBuf) -> R
     }
     let target = root.join(&folder).join(source.file_name().unwrap());
     if target == source {
-        return Ok(());
+        return relocate_note(source, target);
     }
     if target.exists() {
         return Err("A note with that name already exists in that folder.".into());
     }
     fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-    fs::rename(source, target).map_err(|error| error.to_string())
+    relocate_note(source, target)
 }
 
 #[tauri::command]
@@ -570,6 +616,7 @@ async fn open_note(
     let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
     Ok(Some(Note {
+        file_id: note_file_id(&file_path),
         file_path,
         content,
         outside_library: false,
@@ -602,6 +649,7 @@ async fn open_file(
                 .is_ok_and(|path| path.starts_with(folder))
         });
     Ok(Some(Note {
+        file_id: note_file_id(&file_path),
         file_path,
         content,
         outside_library,
