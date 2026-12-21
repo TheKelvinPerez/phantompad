@@ -50,6 +50,9 @@ button {
 }
 button:hover { background: var(--hover); }
 button:disabled { opacity: .45; cursor: default; }
+/* One primary button style for every screen and sheet. */
+button.primary { padding: 11px 16px; background: var(--primary); color: var(--primary-ink); font-weight: 620; }
+button.primary:hover, #cue-next:not(:disabled):hover { background: var(--primary); filter: brightness(.94); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 kbd, code { font-family: ui-monospace, SFMono-Regular, monospace; }
 kbd { display: inline-flex; align-items: center; gap: 1px; white-space: nowrap; font-size: .8em; color: var(--secondary); }
@@ -158,8 +161,6 @@ i, em { font-style: normal; }
 .note-row:focus-visible { box-shadow: inset 3px 0 var(--accent); background: var(--hover); }
 .library-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
 .library-actions button { padding: 11px 16px; font-weight: 620; }
-.library-actions .primary { background: var(--primary); color: var(--primary-ink); }
-.library-actions .primary:hover { filter: brightness(.94); }
 .primary kbd { color: inherit; opacity: .9; margin-left: 6px; }
 
 #editor, #preview {
@@ -254,7 +255,6 @@ body:has(.sheet[open]) #app::after {
   background: var(--control);
   padding: 9px 10px;
 }
-.sheet .primary { background: var(--primary); color: var(--primary-ink); }
 .sheet .discard { color: #a32f27; }
 body.dark-mode .sheet .discard { color: #ffa39b; }
 
