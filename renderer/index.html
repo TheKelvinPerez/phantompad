@@ -49,17 +49,23 @@
     </section>
     <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
       <h2 id="appearance-title">Appearance</h2>
-      <label for="opacity-slider">See-through <output id="opacity-value">85%</output></label>
+      <div class="slider-head">
+        <label for="opacity-slider">See-through</label>
+        <output id="opacity-value">85%</output>
+      </div>
       <p>How much of your screen shows behind the pad</p>
-      <input type="range" id="opacity-slider" min="10" max="100" value="85">
-      <label class="sheet-row" for="theme-select">Theme
-        <select id="theme-select">
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-          <option value="system">Match Mac</option>
-        </select>
+      <div class="range">
+        <div class="range-fill" id="opacity-fill"></div>
+        <input type="range" id="opacity-slider" min="10" max="100" value="85">
+      </div>
+      <div class="sheet-row">
+        <span id="theme-label">Theme</span>
+        <div class="select" id="theme-select" aria-labelledby="theme-label"></div>
+      </div>
+      <label class="sheet-row" for="dim-toggle">
+        <span>Fade when I click away</span>
+        <input type="checkbox" class="switch" role="switch" id="dim-toggle" checked>
       </label>
-      <label class="sheet-row">Fade when I click away <input type="checkbox" id="dim-toggle" checked></label>
       <div class="sheet-row">Show or hide from anywhere <kbd>⌃⌥⇧P</kbd></div>
       <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
     </dialog>
@@ -111,7 +117,10 @@
       <form id="save-form" method="dialog">
         <label for="note-name">Name</label>
         <input id="note-name" required maxlength="120" autocomplete="off">
-        <label class="sheet-row" for="save-folder">Save in <select id="save-folder"></select></label>
+        <div class="sheet-row">
+          <span id="save-folder-label">Save in</span>
+          <div class="select" id="save-folder" aria-labelledby="save-folder-label"></div>
+        </div>
         <button class="primary" value="save">Save</button>
         <button type="button" id="cancel-save-btn">Cancel <kbd>esc</kbd></button>
       </form>

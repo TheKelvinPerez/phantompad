@@ -42,7 +42,9 @@ const dimToggle = document.getElementById('dim-toggle');
 const newBtn = document.getElementById('new-btn');
 const openBtn = document.getElementById('open-btn');
 const saveBtn = document.getElementById('save-btn');
+const opacityFill = document.getElementById('opacity-fill');
 const themeSelect = document.getElementById('theme-select');
+const saveFolder = document.getElementById('save-folder');
 const macTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
 const menuBtn = document.getElementById('menu-btn');
 const dropdownMenu = document.getElementById('dropdown-menu');
@@ -55,8 +57,118 @@ const AUTO_SAVE_MS = 2000;
 const DIM_OPACITY = 0.25;
 
 // ---------------------------------------------------------------------------
+// Custom select
+// ---------------------------------------------------------------------------
+
+// Replaces the native <select> with a themed menu. `root.value` and
+// `root.setOptions([{ value, label }])` mimic the native API.
+function makeSelect(root, onChange = () => {}) {
+  const trigger = document.createElement('button');
+  const label = document.createElement('span');
+  const menu = document.createElement('div');
+  let items = [];
+  let value = '';
+  trigger.type = 'button';
+  trigger.className = 'select-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  menu.className = 'select-menu';
+  menu.setAttribute('role', 'listbox');
+  trigger.append(label);
+  root.append(trigger);
+  root.append(menu);
+
+  function close(refocus = false) {
+    root.classList.remove('open');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (refocus) trigger.focus();
+  }
+
+  function open() {
+    root.classList.add('open');
+    trigger.setAttribute('aria-expanded', 'true');
+    const box = trigger.getBoundingClientRect();
+    const height = Math.min(menu.scrollHeight, 220);
+    const fitsBelow = window.innerHeight - box.bottom >= height + 16;
+    menu.style.right = `${window.innerWidth - box.right}px`;
+    menu.style.minWidth = `${box.width}px`;
+    menu.style.top = `${fitsBelow ? box.bottom + 6 : box.top - height - 6}px`;
+    const chosen = items.find(item => item.value === value) ?? items[0];
+    chosen?.button.focus();
+  }
+
+  function choose(next) {
+    value = next;
+    label.textContent = items.find(item => item.value === next)?.label ?? '';
+    for (const item of items) {
+      item.button.setAttribute('aria-selected', String(item.value === next));
+    }
+  }
+
+  Object.defineProperty(root, 'value', { get: () => value, set: choose });
+  root.setOptions = options => {
+    items = options.map(({ value: optionValue, label: text }) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'select-option';
+      button.setAttribute('role', 'option');
+      button.textContent = text;
+      button.addEventListener('click', () => {
+        choose(optionValue);
+        close(true);
+        onChange(optionValue);
+      });
+      return { value: optionValue, label: text, button };
+    });
+    menu.replaceChildren();
+    for (const item of items) menu.append(item.button);
+    choose(items.some(item => item.value === value) ? value : items[0]?.value ?? '');
+  };
+
+  trigger.addEventListener('click', () => {
+    if (root.classList.contains('open')) close();
+    else open();
+  });
+  root.addEventListener('keydown', event => {
+    const isOpen = root.classList.contains('open');
+    if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!isOpen) return open();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const at = items.findIndex(item => item.button === document.activeElement);
+      items[(at + step + items.length) % items.length].button.focus();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!root.contains(event.target)) close();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Appearance
 // ---------------------------------------------------------------------------
+
+function showOpacity() {
+  const { value, min, max } = opacitySlider;
+  const share = (value - min) / (max - min);
+  opacityValue.textContent = `${value}%`;
+  opacityFill.style.width = `calc(10px + (100% - 20px) * ${share})`;
+}
+
+makeSelect(themeSelect, next => {
+  localStorage.setItem('theme', next);
+  applyTheme();
+});
+themeSelect.setOptions([
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+  { value: 'system', label: 'Match Mac' }
+]);
+makeSelect(saveFolder);
 
 function updateBackgroundColor() {
   const opacity = dimWhenUnfocused && !isWindowFocused ? DIM_OPACITY : userOpacity;
@@ -80,22 +192,18 @@ function initTheme() {
   const savedOpacity = localStorage.getItem('opacity');
   if (savedOpacity !== null) opacitySlider.value = savedOpacity;
   userOpacity = opacitySlider.value / 100;
-  opacityValue.textContent = `${opacitySlider.value}%`;
+  showOpacity();
   const savedDim = localStorage.getItem('dimWhenUnfocused');
   if (savedDim !== null) dimToggle.checked = savedDim === 'true';
   dimWhenUnfocused = dimToggle.checked;
   applyTheme();
 }
 
-themeSelect.addEventListener('change', () => {
-  localStorage.setItem('theme', themeSelect.value);
-  applyTheme();
-});
 macTheme?.addEventListener('change', applyTheme);
 
 opacitySlider.addEventListener('input', (e) => {
   userOpacity = e.target.value / 100;
-  opacityValue.textContent = `${e.target.value}%`;
+  showOpacity();
   localStorage.setItem('opacity', e.target.value);
   updateBackgroundColor();
 });
@@ -397,17 +505,14 @@ document.getElementById('save-form').addEventListener('submit', event => {
 function firstSaveDestination(content) {
   const name = noteName;
   name.setCustomValidity('');
-  const folder = document.getElementById('save-folder');
+  const folder = saveFolder;
   const heading = content.trim().split('\n')[0].replace(/^#+\s+/, '');
   name.value = heading.replace(/[/:\\]/g, ' ').trim().replace(/^\.+/, '').slice(0, 100)
     || 'Untitled';
-  folder.replaceChildren();
-  for (const location of ['', ...libraryFolders, '/']) {
-    const option = document.createElement('option');
-    option.value = location;
-    option.textContent = location === '/' ? 'Other location…' : location || 'Notes';
-    folder.append(option);
-  }
+  folder.setOptions(['', ...libraryFolders, '/'].map(location => ({
+    value: location,
+    label: location === '/' ? 'Other location…' : location || 'Notes'
+  })));
   folder.value = activeFolder;
   saveSheet.returnValue = '';
   return new Promise(resolve => {
@@ -550,7 +655,24 @@ for (const [control, sheet] of [
   document.getElementById(control).addEventListener('click', () => {
     dropdownMenu.classList.remove('show');
     menuBtn.setAttribute('aria-expanded', 'false');
-    document.getElementById(sheet).showModal();
+    const dialog = document.getElementById(sheet);
+    dialog.showModal();
+    dialog.focus();
+  });
+}
+
+// Clicking the dimmed area outside a drawer closes it.
+for (const id of [
+  'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
+  'unsaved-sheet', 'save-sheet'
+]) {
+  const dialog = document.getElementById(id);
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right
+      && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside) dialog.close();
   });
 }
 
