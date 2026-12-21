@@ -59,7 +59,7 @@ const cueBack = document.getElementById('cue-back');
 const cueNext = document.getElementById('cue-next');
 const lyricCommands = document.getElementById('lyric-commands');
 const lyricLabels = [
-  'Verse', 'Pre-Chorus', 'Chorus', 'Hook', 'Bridge', 'Intro', 'Outro'
+  'Verse', 'Pre-Chorus', 'Chorus', 'Hook', 'Bridge', 'Intro', 'Outro', 'Archive'
 ];
 const opacitySlider = document.getElementById('opacity-slider');
 const opacityValue = document.getElementById('opacity-value');
@@ -334,32 +334,45 @@ function syncMusicControls() {
 function readLyricSections() {
   const sections = [{ name: 'Lyrics', lines: [] }];
   let fence = '';
+  let archiveDepth = 0;
+  let hasArchive = false;
   for (const line of editor.value.split(/\r?\n/)) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (!fence && marker) fence = marker[1];
     else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
       fence = '';
     } else if (!fence) {
-      const heading = line.match(/^ {0,3}#{2,6} +(.+?) *#* *$/);
+      const heading = line.match(/^ {0,3}(#{2,6}) +(.+?) *#* *$/);
       const label = line.match(/^\[([\w -]+)\] *$/)?.[1];
       if (heading || label && lyricLabels.some(name =>
         new RegExp(`^${name}(?: \\d+)?$`, 'i').test(label))) {
-        sections.push({ name: heading?.[1] ?? label, lines: [] });
+        const depth = heading?.[1].length ?? 2;
+        if (archiveDepth && depth > archiveDepth) continue;
+        const name = heading?.[2] ?? label;
+        archiveDepth = /^archive(?: \d+)?$/i.test(name) ? depth : 0;
+        if (archiveDepth) hasArchive = true;
+        else sections.push({ name, lines: [] });
         continue;
       }
     }
-    sections.at(-1).lines.push(line);
+    if (!archiveDepth) sections.at(-1).lines.push(line);
   }
-  if (sections.length > 1 && !sections[0].lines.join('').trim()) sections.shift();
+  if ((sections.length > 1 || hasArchive) && !sections[0].lines.join('').trim()) {
+    sections.shift();
+  }
   return sections;
 }
 
 function renderMusic() {
   const sections = readLyricSections();
-  sectionIndex = Math.min(sectionIndex, sections.length - 1);
   songSections.replaceChildren();
   songLyrics.replaceChildren();
-  cueActions.hidden = musicView !== 'cue';
+  cueActions.hidden = musicView !== 'cue' || !sections.length;
+  if (!sections.length) {
+    songLyrics.textContent = 'Add lyrics outside Archive in Write.';
+    return;
+  }
+  sectionIndex = Math.min(sectionIndex, sections.length - 1);
   const blocks = [];
   for (const [index, section] of sections.entries()) {
     const jump = document.createElement('button');
@@ -418,6 +431,7 @@ function renderMusic() {
 
 function stepCue(direction) {
   const sections = readLyricSections();
+  if (!sections.length) return;
   const count = index => sections[index].lines.filter(line => line.trim()).length;
   const target = cueIndex + direction;
   if (target >= 0 && target < count(sectionIndex)) cueIndex = target;

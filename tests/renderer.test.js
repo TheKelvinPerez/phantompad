@@ -412,7 +412,11 @@ test('folders can be created, renamed and archived from the filter pills', async
 });
 
 test('Music Mode is opt-in and reads and cues the same draft without rewriting it', async () => {
-  const text = '## Verse 1\nFirst line\nSecond line\n\n[Hook]\nRepeat me\n';
+  const text = [
+    '## Verse 1', 'First line', 'Second line', '', '## Archive',
+    'Scratch line', '### More ideas', 'Nested scratch line',
+    '[Hook]', 'Repeat me', '[archive]', 'Final scratch line', ''
+  ].join('\n');
   const h = setup({ openFile: async () => ({ filePath: '/song.md', content: text }) });
   await h.run('openFile()');
   assert.equal(h.element('song-mode-btn').hidden, true);
@@ -439,11 +443,26 @@ test('the Music Mode slash menu inserts a Markdown heading through the editor', 
   const h = setup({ openFile: async () => ({ filePath: '/song.md', content: '' }) });
   await h.run('openFile()');
   h.element('music-toggle').handlers.click();
-  h.element('editor').setSelectionRange(3, 3);
-  h.edit('/ho');
-  assert.equal(h.element('lyric-commands').children[0].textContent, 'Hook');
-  h.element('editor').handlers.keydown({
-    key: 'Enter', preventDefault() {}, stopPropagation() {}
+  for (const [command, label] of [['/ho', 'Hook'], ['/ar', 'Archive']]) {
+    h.element('editor').setSelectionRange(command.length, command.length);
+    h.edit(command);
+    assert.equal(h.element('lyric-commands').children[0].textContent, label);
+    h.element('editor').handlers.keydown({
+      key: 'Enter', preventDefault() {}, stopPropagation() {}
+    });
+    assert.deepEqual(h.commands.at(-1), ['insertText', false, `## ${label}\n`]);
+  }
+});
+
+
+test('an archive-only draft does not expose the scratch section or cue controls', async () => {
+  const h = setup({
+    openFile: async () => ({ filePath: '/song.md', content: '## Archive\nDraft idea' })
   });
-  assert.deepEqual(h.commands.at(-1), ['insertText', false, '## Hook\n']);
+  await h.run('openFile()');
+  h.element('music-toggle').handlers.click();
+  h.element('cue-mode-btn').handlers.click();
+  assert.equal(h.element('song-sections').children.length, 0);
+  assert.equal(h.element('cue-actions').hidden, true);
+  assert.equal(h.element('song-lyrics').textContent, 'Add lyrics outside Archive in Write.');
 });
