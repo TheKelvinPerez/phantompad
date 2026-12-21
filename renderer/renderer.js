@@ -470,6 +470,16 @@ library.addEventListener('keydown', event => {
   visibleNotes[next].focus();
 });
 
+// Scrollbars only appear while an area is being scrolled.
+for (const area of [folderFilters, document.getElementById('library-results'), editor, preview]) {
+  let hideScrollbar;
+  area.addEventListener('scroll', () => {
+    area.classList.add('scrolling');
+    clearTimeout(hideScrollbar);
+    hideScrollbar = setTimeout(() => area.classList.remove('scrolling'), 900);
+  });
+}
+
 function showLibrary(show) {
   if (!show) {
     libraryView = 'notes';
