@@ -182,6 +182,46 @@ async fn set_archived(
 }
 
 #[tauri::command]
+async fn rename_note(
+    app: AppHandle,
+    relative_path: PathBuf,
+    new_name: String,
+) -> Result<(), String> {
+    use std::path::Component;
+    let name = new_name.trim();
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':'])
+        || !relative_path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        || !is_note(&relative_path)
+    {
+        return Err("Enter a name without slashes, colons, or a leading period.".into());
+    }
+    let folder = notes_folder(&app)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let source = folder
+        .join(&relative_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !source.starts_with(&folder) || !source.is_file() {
+        return Err("Choose a note from your notes folder.".into());
+    }
+    let extension = source
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = name.strip_suffix(&format!(".{extension}")).unwrap_or(name);
+    let target = source.with_file_name(format!("{name}.{extension}"));
+    if target != source && target.exists() {
+        return Err("A note with that name already exists here.".into());
+    }
+    fs::rename(source, target).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn choose_notes_folder(window: WebviewWindow) -> Result<(), String> {
     let Some(folder) = window
         .dialog()
@@ -547,6 +587,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_notes,
             set_archived,
+            rename_note,
             choose_notes_folder,
             open_note,
             open_file,

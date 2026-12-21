@@ -53,6 +53,7 @@
       </footer>
     </section>
     <div id="note-menu" class="dropdown-menu note-menu" role="menu">
+      <button class="menu-button" id="note-menu-rename" role="menuitem">Rename</button>
       <button class="menu-button" id="note-menu-action" role="menuitem"></button>
     </div>
     <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
@@ -120,11 +121,20 @@
         <button value="cancel">Keep writing <kbd>esc</kbd></button>
       </form>
     </dialog>
+    <dialog id="rename-sheet" class="sheet" aria-labelledby="rename-title">
+      <h2 id="rename-title">Rename note</h2>
+      <form id="rename-form" method="dialog">
+        <label for="rename-input">Name</label>
+        <input id="rename-input" class="name-field" required maxlength="120" autocomplete="off">
+        <button class="primary" value="rename">Rename</button>
+        <button type="button" id="cancel-rename-btn">Cancel <kbd>esc</kbd></button>
+      </form>
+    </dialog>
     <dialog id="save-sheet" class="sheet" aria-labelledby="save-title">
       <h2 id="save-title">Save this note</h2>
       <form id="save-form" method="dialog">
         <label for="note-name">Name</label>
-        <input id="note-name" required maxlength="120" autocomplete="off">
+        <input id="note-name" class="name-field" required maxlength="120" autocomplete="off">
         <div class="sheet-row">
           <span id="save-folder-label">Save in</span>
           <div class="select" id="save-folder" aria-labelledby="save-folder-label"></div>

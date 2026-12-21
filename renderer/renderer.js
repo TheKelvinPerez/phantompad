@@ -22,6 +22,7 @@ const folderBtn = document.getElementById('folder-btn');
 const notesMenu = document.getElementById('notes-menu');
 const noteMenu = document.getElementById('note-menu');
 const noteMenuAction = document.getElementById('note-menu-action');
+const noteMenuRename = document.getElementById('note-menu-rename');
 const libraryActions = document.getElementById('library-actions');
 const noteList = document.getElementById('note-list');
 const search = document.getElementById('note-search');
@@ -649,12 +650,44 @@ let menuNote = null;
 function showNoteMenu(x, y, note) {
   closeLibraryMenus();
   menuNote = note;
+  noteMenuRename.hidden = libraryView === 'archive';
   noteMenuAction.textContent = libraryView === 'archive' ? 'Restore to Notes' : 'Archive';
   noteMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 184))}px`;
   noteMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 56))}px`;
   noteMenu.classList.add('show');
   noteMenuAction.focus();
 }
+
+const renameSheet = document.getElementById('rename-sheet');
+const renameInput = document.getElementById('rename-input');
+renameInput.addEventListener('input', () => renameInput.setCustomValidity(''));
+document.getElementById('cancel-rename-btn').addEventListener('click', () => renameSheet.close());
+document.getElementById('rename-form').addEventListener('submit', event => {
+  const name = renameInput.value.trim();
+  if (!name || name.startsWith('.') || /[/:\\]/.test(name)) {
+    event.preventDefault();
+    renameInput.setCustomValidity('Enter a name without slashes, colons, or a leading period.');
+    renameInput.reportValidity();
+  }
+});
+
+noteMenuRename.addEventListener('click', () => {
+  const note = menuNote;
+  closeLibraryMenus();
+  renameInput.value = fileName(note.path).replace(/\.(md|markdown|txt)$/i, '');
+  renameSheet.returnValue = '';
+  renameSheet.addEventListener('close', async () => {
+    if (renameSheet.returnValue !== 'rename') return;
+    try {
+      await window.padAPI.renameNote(note.path, renameInput.value);
+      await refreshLibrary();
+    } catch (error) {
+      await window.padAPI.showError(`Could not rename the note: ${error.message ?? error}`);
+    }
+  }, { once: true });
+  renameSheet.showModal();
+  renameInput.select();
+});
 
 noteMenuAction.addEventListener('click', async () => {
   const note = menuNote;
@@ -737,7 +770,7 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {

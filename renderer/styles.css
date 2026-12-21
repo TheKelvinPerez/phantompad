@@ -226,7 +226,7 @@ body:has(.sheet[open]) #app::after {
   font-size: 12px;
 }
 #external-note button { flex: none; }
-#note-name {
+#note-name, .name-field {
   width: 100%;
   margin: 5px 0 12px;
   border: 1px solid var(--line);

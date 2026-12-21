@@ -274,3 +274,28 @@ test('right-click archives a note and the Archive view restores it', async () =>
   await h.element('note-menu-action').handlers.click();
   assert.deepEqual(moves, [['Work/Ideas.md', true], ['Old.md', false]]);
 });
+
+test('right-click rename sends the new name and refreshes the list', async () => {
+  const renames = [];
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [{ path: 'Work/Ideas.md', excerpt: '', modified: null }]
+    }),
+    renameNote: async (...args) => renames.push(args)
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const sheet = h.element('rename-sheet');
+  const input = h.element('rename-input');
+  sheet.showModal = () => {};
+  input.select = () => {};
+  h.element('note-list').children.map(item => item.children[0])
+    .find(button => button?.handlers.contextmenu)
+    .handlers.contextmenu({ preventDefault() {}, clientX: 1, clientY: 1 });
+  h.element('note-menu-rename').handlers.click();
+  assert.equal(input.value, 'Ideas');
+  input.value = 'Big ideas';
+  sheet.returnValue = 'rename';
+  await sheet.handlers.close();
+  assert.deepEqual(renames, [['Work/Ideas.md', 'Big ideas']]);
+});
