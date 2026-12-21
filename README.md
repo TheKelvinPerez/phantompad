@@ -90,6 +90,13 @@ Notes stay in the files you choose. Open existing notes where they already live.
 Unsaved notes remain in memory. The Tauri build stores window geometry and
 appearance preferences in its own local storage.
 
+iCloud backup is optional and off by default. Turn it on from the Notes menu
+under iCloud backup. PhantomPad copies your notes into the PhantomPad folder in
+iCloud Drive and uses that folder from then on. Turning it off copies them back.
+Nothing is deleted either way, and it needs no Apple developer account or
+entitlements. Notes that iCloud has moved off your Mac show up in the list and
+download when you open them.
+
 PhantomPad has no account requirement, telemetry, or automatic update service.
 Update by installing a newer release.
 

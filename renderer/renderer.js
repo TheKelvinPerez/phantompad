@@ -730,6 +730,46 @@ async function showLibraryView(view) {
 document.getElementById('view-notes-btn').addEventListener('click', () => showLibraryView('notes'));
 document.getElementById('view-archive-btn').addEventListener('click', () => showLibraryView('archive'));
 
+const icloudSheet = document.getElementById('icloud-sheet');
+const icloudToggle = document.getElementById('icloud-toggle');
+const icloudStatus = document.getElementById('icloud-status');
+
+async function loadIcloud() {
+  try {
+    const { available, enabled } = await window.padAPI.icloudStatus();
+    icloudToggle.checked = enabled;
+    icloudToggle.disabled = !available && !enabled;
+    icloudStatus.textContent = enabled
+      ? 'On. Your notes live in iCloud Drive, in the PhantomPad folder.'
+      : available ? 'Off. Your notes stay on this Mac only.'
+        : 'iCloud Drive is turned off on this Mac. Turn it on in System Settings, under your Apple Account and iCloud.';
+  } catch (error) {
+    icloudStatus.textContent = `Could not check iCloud. ${error.message ?? error}`;
+  }
+}
+
+document.getElementById('icloud-btn').addEventListener('click', () => {
+  closeLibraryMenus();
+  icloudSheet.showModal();
+  icloudSheet.focus();
+  loadIcloud();
+});
+
+icloudToggle.addEventListener('change', async () => {
+  icloudToggle.disabled = true;
+  icloudStatus.textContent = icloudToggle.checked
+    ? 'Copying your notes to iCloud Drive…' : 'Copying your notes back to this Mac…';
+  try {
+    await window.padAPI.setIcloud(icloudToggle.checked);
+    activeFolder = '';
+    search.value = '';
+    await refreshLibrary();
+  } catch (error) {
+    await window.padAPI.showError(`Could not change iCloud backup: ${error.message ?? error}`);
+  }
+  await loadIcloud();
+});
+
 document.getElementById('change-folder-btn').addEventListener('click', async () => {
   closeLibraryMenus();
   if (changingFile) return;
@@ -780,7 +820,7 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet', 'rename-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {

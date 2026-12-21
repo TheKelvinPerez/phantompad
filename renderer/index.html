@@ -23,6 +23,7 @@
       <div id="notes-menu" class="dropdown-menu notes-menu" role="menu">
         <button class="menu-button" id="view-notes-btn" role="menuitem">All notes</button>
         <button class="menu-button" id="view-archive-btn" role="menuitem">Archive</button>
+        <button class="menu-button" id="icloud-btn" role="menuitem">iCloud backup…</button>
         <button class="menu-button" id="change-folder-btn" role="menuitem">Change notes folder…</button>
       </div>
       <div id="dropdown-menu" class="dropdown-menu">
@@ -120,6 +121,16 @@
         <button class="discard" value="discard">Don’t save</button>
         <button value="cancel">Keep writing <kbd>esc</kbd></button>
       </form>
+    </dialog>
+    <dialog id="icloud-sheet" class="sheet" aria-labelledby="icloud-title">
+      <h2 id="icloud-title">iCloud backup</h2>
+      <p>Keep your notes in iCloud Drive so they are safe if this Mac is lost, and available on your other Apple devices.</p>
+      <label class="sheet-row" for="icloud-toggle">
+        <span>Keep my notes in iCloud Drive</span>
+        <input type="checkbox" class="switch" role="switch" id="icloud-toggle">
+      </label>
+      <p id="icloud-status" role="status"></p>
+      <form method="dialog"><button>Done <kbd>esc</kbd></button></form>
     </dialog>
     <dialog id="rename-sheet" class="sheet" aria-labelledby="rename-title">
       <h2 id="rename-title">Rename note</h2>

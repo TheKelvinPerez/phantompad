@@ -57,6 +57,142 @@ fn is_note(path: &Path) -> bool {
         })
 }
 
+const ICLOUD_FOLDER: &str = "PhantomPad";
+
+fn icloud_drive() -> Option<PathBuf> {
+    let drive = PathBuf::from(std::env::var_os("HOME")?)
+        .join("Library/Mobile Documents/com~apple~CloudDocs");
+    drive.canonicalize().ok().filter(|drive| drive.is_dir())
+}
+
+// A note that iCloud has moved off this Mac leaves a hidden ".name.icloud"
+// stub. Ask iCloud to bring the real file back and wait briefly for it.
+async fn ensure_local(path: PathBuf) -> Result<(), String> {
+    let stub = path
+        .file_name()
+        .map(|name| path.with_file_name(format!(".{}.icloud", name.to_string_lossy())));
+    if path.exists() || !stub.is_some_and(|stub| stub.exists()) {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = std::process::Command::new("brctl")
+            .arg("download")
+            .arg(&path)
+            .status();
+        for _ in 0..40 {
+            if path.exists() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        Err("This note is still downloading from iCloud. Try again in a moment.".to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn set_notes_folder(config: &Path, folder: &Path) -> Result<(), String> {
+    let folder = folder
+        .to_str()
+        .ok_or("This folder name is not valid Unicode.")?;
+    fs::create_dir_all(config).map_err(|error| error.to_string())?;
+    fs::write(config.join("notes-folder.tmp"), folder).map_err(|error| error.to_string())?;
+    fs::rename(config.join("notes-folder.tmp"), config.join("notes-folder"))
+        .map_err(|error| error.to_string())
+}
+
+// Copies notes (and the archive) without ever overwriting. A different note
+// with the same name is kept under a second name instead.
+fn copy_notes(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(from).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        let source = entry.path();
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        let hidden = name.to_string_lossy().starts_with('.');
+        if kind.is_dir() && (!hidden || name == ARCHIVE) {
+            copy_notes(&source, &to.join(&name))?;
+        } else if kind.is_file() && !hidden && is_note(&source) {
+            let mut target = to.join(&name);
+            if target.exists() {
+                if fs::read(&source).ok() == fs::read(&target).ok() {
+                    continue;
+                }
+                let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+                let extension = source.extension().unwrap_or_default().to_string_lossy();
+                target = to.join(format!("{stem} (this Mac).{extension}"));
+                if target.exists() {
+                    continue;
+                }
+            }
+            fs::copy(&source, &target).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct IcloudStatus {
+    available: bool,
+    enabled: bool,
+}
+
+fn icloud_status_for(app: &AppHandle) -> Result<IcloudStatus, String> {
+    let drive = icloud_drive();
+    let folder = notes_folder(app)?;
+    let enabled = drive.as_ref().is_some_and(|drive| {
+        folder.starts_with(drive)
+            || folder
+                .canonicalize()
+                .is_ok_and(|folder| folder.starts_with(drive))
+    });
+    Ok(IcloudStatus {
+        available: drive.is_some(),
+        enabled,
+    })
+}
+
+#[tauri::command]
+async fn icloud_status(app: AppHandle) -> Result<IcloudStatus, String> {
+    icloud_status_for(&app)
+}
+
+// Turning it on copies the notes into iCloud Drive and switches to that
+// folder. Turning it off copies them back. Nothing is ever deleted.
+#[tauri::command]
+async fn set_icloud(app: AppHandle, enabled: bool) -> Result<IcloudStatus, String> {
+    let config = notes_config(&app)?;
+    let current = notes_folder(&app)?;
+    let status = icloud_status_for(&app)?;
+    if enabled && !status.enabled {
+        let drive = icloud_drive()
+            .ok_or("iCloud Drive is turned off. Turn it on in System Settings, then try again.")?;
+        let target = drive.join(ICLOUD_FOLDER);
+        copy_notes(&current, &target)?;
+        fs::write(
+            config.join("local-notes-folder"),
+            current
+                .to_str()
+                .ok_or("This folder name is not valid Unicode.")?,
+        )
+        .map_err(|error| error.to_string())?;
+        set_notes_folder(&config, &target)?;
+    } else if !enabled && status.enabled {
+        let local = fs::read_to_string(config.join("local-notes-folder"))
+            .map(PathBuf::from)
+            .ok()
+            .filter(|folder| folder.is_dir())
+            .unwrap_or_else(|| config.join("Notes"));
+        copy_notes(&current, &local)?;
+        set_notes_folder(&config, &local)?;
+    }
+    icloud_status_for(&app)
+}
+
 #[derive(serde::Serialize)]
 struct Library {
     folder: PathBuf,
@@ -84,12 +220,35 @@ async fn list_notes(app: AppHandle, archived: bool) -> Result<Library, String> {
         folders.clear();
     }
     while let Some(directory) = folders.pop() {
-        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            let stored_in_icloud = name
+                .strip_prefix('.')
+                .and_then(|name| name.strip_suffix(".icloud"))
+                .filter(|name| is_note(Path::new(name)));
+            if let Some(real_name) = stored_in_icloud.filter(|_| kind.is_file()) {
+                let modified = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs());
+                notes.push(LibraryNote {
+                    path: directory
+                        .join(real_name)
+                        .strip_prefix(&root)
+                        .unwrap()
+                        .to_owned(),
+                    excerpt: "In iCloud. Downloads when you open it.".into(),
+                    modified,
+                });
                 continue;
             }
-            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            if name.starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             if kind.is_dir() {
                 folders.push(path);
@@ -153,6 +312,7 @@ async fn set_archived(
     } else {
         (folder.join(ARCHIVE), folder.clone())
     };
+    ensure_local(from.join(&relative_path)).await?;
     let source = from
         .join(&relative_path)
         .canonicalize()
@@ -202,6 +362,7 @@ async fn rename_note(
     let folder = notes_folder(&app)?
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    ensure_local(folder.join(&relative_path)).await?;
     let source = folder
         .join(&relative_path)
         .canonicalize()
@@ -233,14 +394,7 @@ async fn choose_notes_folder(window: WebviewWindow) -> Result<(), String> {
     };
     let folder = folder.into_path().map_err(|error| error.to_string())?;
     let folder = folder.canonicalize().map_err(|error| error.to_string())?;
-    let folder = folder
-        .to_str()
-        .ok_or("This folder name is not valid Unicode.")?;
-    let config = notes_config(window.app_handle())?;
-    fs::create_dir_all(&config).map_err(|error| error.to_string())?;
-    fs::write(config.join("notes-folder.tmp"), folder).map_err(|error| error.to_string())?;
-    fs::rename(config.join("notes-folder.tmp"), config.join("notes-folder"))
-        .map_err(|error| error.to_string())
+    set_notes_folder(&notes_config(window.app_handle())?, &folder)
 }
 
 #[tauri::command]
@@ -252,6 +406,7 @@ async fn open_note(
     let folder = notes_folder(&app)?
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    ensure_local(folder.join(&relative_path)).await?;
     let file_path = folder
         .join(relative_path)
         .canonicalize()
@@ -588,6 +743,8 @@ fn main() {
             list_notes,
             set_archived,
             rename_note,
+            icloud_status,
+            set_icloud,
             choose_notes_folder,
             open_note,
             open_file,
@@ -638,7 +795,33 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::render_markdown;
+    use super::{copy_notes, render_markdown};
+
+    #[test]
+    fn copying_notes_never_overwrites_and_keeps_differing_copies() {
+        let root = std::env::temp_dir().join(format!("phantompad-copy-{}", std::process::id()));
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::create_dir_all(from.join(".archive")).unwrap();
+        std::fs::create_dir_all(from.join(".git")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.md"), "mine").unwrap();
+        std::fs::write(from.join("same.md"), "same").unwrap();
+        std::fs::write(from.join(".archive/old.md"), "old").unwrap();
+        std::fs::write(from.join(".git/x.md"), "no").unwrap();
+        std::fs::write(from.join("image.png"), "no").unwrap();
+        std::fs::write(to.join("a.md"), "theirs").unwrap();
+        std::fs::write(to.join("same.md"), "same").unwrap();
+        copy_notes(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("a.md")).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(to.join("a (this Mac).md")).unwrap(),
+            "mine"
+        );
+        assert!(!to.join("same (this Mac).md").exists());
+        assert!(to.join(".archive/old.md").exists());
+        assert!(!to.join(".git").exists() && !to.join("image.png").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn preview_renders_markdown_without_active_content() {

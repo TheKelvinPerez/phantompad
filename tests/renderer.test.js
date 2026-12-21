@@ -299,3 +299,20 @@ test('right-click rename sends the new name and refreshes the list', async () =>
   await sheet.handlers.close();
   assert.deepEqual(renames, [['Work/Ideas.md', 'Big ideas']]);
 });
+
+test('iCloud backup toggle copies notes through the app and reloads the library', async () => {
+  const calls = [];
+  const h = setup({
+    icloudStatus: async () => ({ available: true, enabled: calls.length > 0 }),
+    setIcloud: async enabled => calls.push(enabled)
+  });
+  h.element('icloud-sheet').showModal = () => {};
+  h.element('icloud-btn').handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.element('icloud-status').textContent, /Off/);
+  h.element('icloud-toggle').checked = true;
+  await h.element('icloud-toggle').handlers.change();
+  assert.deepEqual(calls, [true]);
+  assert.match(h.element('icloud-status').textContent, /iCloud Drive/);
+  assert.equal(h.element('icloud-toggle').checked, true);
+});
