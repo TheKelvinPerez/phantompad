@@ -347,3 +347,40 @@ test('Move to folder sends the chosen or new folder and refreshes the list', asy
   await sheet.handlers.close();
   assert.deepEqual(moves, [['Idea.md', 'songs'], ['Idea.md', 'Lyrics']]);
 });
+
+test('folders can be created, renamed and archived from the filter pills', async () => {
+  const calls = [];
+  const h = setup({
+    listNotes: async () => ({
+      folder: '/notes',
+      notes: [{ path: 'Imported/a.md', excerpt: '', modified: null }],
+      folders: ['Imported', 'Empty']
+    }),
+    createFolder: async name => calls.push(['create', name]),
+    renameFolder: async (...args) => calls.push(['rename', ...args]),
+    setFolderArchived: async (...args) => calls.push(['archive', ...args])
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const sheet = h.element('folder-sheet');
+  sheet.showModal = () => {};
+  h.element('folder-input').select = () => {};
+  const answer = async (open, name) => {
+    const asking = open();
+    h.element('folder-input').value = name;
+    sheet.returnValue = 'folder';
+    sheet.handlers.close();
+    await asking;
+  };
+  const pills = () => h.element('folder-filters').children;
+  assert.deepEqual(pills().map(pill => pill.textContent),
+    ['All  1', 'Imported  1', 'Empty  0', '+ New folder']);
+  await answer(() => pills().at(-1).handlers.click(), 'Songs');
+  const menu = name => pills().find(pill => pill.textContent.startsWith(name))
+    .handlers.contextmenu({ preventDefault() {}, clientX: 1, clientY: 1 });
+  menu('Imported');
+  await answer(() => h.element('folder-menu-rename').handlers.click(), 'Songs');
+  menu('Empty');
+  await h.element('folder-menu-action').handlers.click();
+  assert.deepEqual(calls, [['create', 'Songs'], ['rename', 'Imported', 'Songs'],
+    ['archive', 'Empty', true]]);
+});

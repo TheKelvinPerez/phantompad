@@ -416,7 +416,7 @@ async function refreshLibrary() {
   libraryError = '';
   libraryMessage.textContent = 'Loading notes…';
   try {
-    const { folder, notes } = await window.padAPI.listNotes(libraryView === 'archive');
+    const { folder, notes, folders: onDisk = [] } = await window.padAPI.listNotes(libraryView === 'archive');
     if (load !== libraryLoad) return;
     folderBtn.title = `Notes folder: ${folder}`;
     libraryNotes = notes;
@@ -426,6 +426,7 @@ async function refreshLibrary() {
       const group = path.split('/')[0];
       folders.set(group, (folders.get(group) ?? 0) + 1);
     }
+    for (const name of onDisk) if (!folders.has(name)) folders.set(name, 0);
     libraryFolders = [...folders.keys()].filter(Boolean);
     if (!folders.has(activeFolder)) activeFolder = '';
     const chips = [];
@@ -433,6 +434,11 @@ async function refreshLibrary() {
       const chip = document.createElement('button');
       chip.textContent = `${name || 'All'}  ${count}`;
       chip.setAttribute('aria-pressed', String(name === activeFolder));
+      chip.addEventListener('contextmenu', event => {
+        if (!name) return;
+        event.preventDefault();
+        showFolderMenu(event.clientX, event.clientY, name);
+      });
       chip.addEventListener('click', () => {
         activeFolder = name;
         for (const [folderName, control] of chips) {
@@ -442,6 +448,13 @@ async function refreshLibrary() {
       });
       chips.push([name, chip]);
       folderFilters.append(chip);
+    }
+    if (libraryView === 'notes') {
+      const add = document.createElement('button');
+      add.className = 'add-folder';
+      add.textContent = '+ New folder';
+      add.addEventListener('click', createFolder);
+      folderFilters.append(add);
     }
     renderNotes();
   } catch (error) {
@@ -652,10 +665,94 @@ allNotesBtn.addEventListener('click', async () => {
   }
 });
 function closeLibraryMenus() {
+  folderMenu.classList.remove('show');
   notesMenu.classList.remove('show');
   noteMenu.classList.remove('show');
   folderBtn.setAttribute('aria-expanded', 'false');
 }
+
+const folderMenu = document.getElementById('folder-menu');
+const folderMenuAction = document.getElementById('folder-menu-action');
+const folderSheet = document.getElementById('folder-sheet');
+const folderInput = document.getElementById('folder-input');
+let menuFolder = '';
+
+function showFolderMenu(x, y, name) {
+  closeLibraryMenus();
+  menuFolder = name;
+  document.getElementById('folder-menu-rename').hidden = libraryView === 'archive';
+  folderMenuAction.textContent = libraryView === 'archive' ? 'Restore folder' : 'Archive folder';
+  folderMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 184))}px`;
+  folderMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 96))}px`;
+  folderMenu.classList.add('show');
+  folderMenuAction.focus();
+}
+
+folderInput.addEventListener('input', () => folderInput.setCustomValidity(''));
+document.getElementById('cancel-folder-btn').addEventListener('click', () => folderSheet.close());
+document.getElementById('folder-form').addEventListener('submit', event => {
+  const name = folderInput.value.trim();
+  if (!name || name.startsWith('.') || /[/:\\]/.test(name)) {
+    event.preventDefault();
+    folderInput.setCustomValidity('Enter a name without slashes, colons, or a leading period.');
+    folderInput.reportValidity();
+  }
+});
+
+function askFolderName({ title, submit, value, hint }) {
+  document.getElementById('folder-title').textContent = title;
+  document.getElementById('folder-submit').textContent = submit;
+  document.getElementById('folder-hint').textContent = hint;
+  folderInput.value = value;
+  folderSheet.returnValue = '';
+  return new Promise(resolve => {
+    folderSheet.addEventListener('close', () => {
+      resolve(folderSheet.returnValue === 'folder' ? folderInput.value.trim() : null);
+    }, { once: true });
+    folderSheet.showModal();
+    folderInput.select();
+  });
+}
+
+async function folderTask(task) {
+  try {
+    await task();
+    activeFolder = '';
+    await refreshLibrary();
+  } catch (error) {
+    await window.padAPI.showError(`Could not change the folder: ${error.message ?? error}`);
+  }
+}
+
+async function createFolder() {
+  const name = await askFolderName({
+    title: 'New folder', submit: 'Create', value: '',
+    hint: 'Folders show up as filters at the top of your notes.'
+  });
+  if (name) await folderTask(() => window.padAPI.createFolder(name));
+}
+
+document.getElementById('folder-menu-rename').addEventListener('click', async () => {
+  const old = menuFolder;
+  closeLibraryMenus();
+  const name = await askFolderName({
+    title: 'Rename folder', submit: 'Rename', value: old,
+    hint: 'If a folder with this name already exists, the notes are combined into it.'
+  });
+  if (name && name !== old) await folderTask(() => window.padAPI.renameFolder(old, name));
+});
+
+folderMenuAction.addEventListener('click', () => {
+  const name = menuFolder;
+  closeLibraryMenus();
+  return folderTask(() => window.padAPI.setFolderArchived(name, libraryView === 'notes'));
+});
+
+// The browser's own right-click menu (Reload and friends) has no place in the
+// app. Text fields keep theirs for cut, copy and paste.
+document.addEventListener('contextmenu', event => {
+  if (!event.target.closest?.('textarea, input')) event.preventDefault();
+});
 
 let menuNote = null;
 function showNoteMenu(x, y, note) {
@@ -870,7 +967,7 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet', 'folder-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {

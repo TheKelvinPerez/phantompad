@@ -58,6 +58,10 @@
       <button class="menu-button" id="note-menu-move" role="menuitem">Move to folder…</button>
       <button class="menu-button" id="note-menu-action" role="menuitem"></button>
     </div>
+    <div id="folder-menu" class="dropdown-menu note-menu" role="menu">
+      <button class="menu-button" id="folder-menu-rename" role="menuitem">Rename folder…</button>
+      <button class="menu-button" id="folder-menu-action" role="menuitem"></button>
+    </div>
     <dialog id="appearance-sheet" class="sheet" aria-labelledby="appearance-title">
       <h2 id="appearance-title">Appearance</h2>
       <div class="slider-head">
@@ -146,6 +150,16 @@
         </div>
         <button class="primary" value="move">Move</button>
         <button type="button" id="cancel-move-btn">Cancel <kbd>esc</kbd></button>
+      </form>
+    </dialog>
+    <dialog id="folder-sheet" class="sheet" aria-labelledby="folder-title">
+      <h2 id="folder-title"></h2>
+      <form id="folder-form" method="dialog">
+        <label for="folder-input">Folder name</label>
+        <input id="folder-input" class="name-field" required maxlength="80" autocomplete="off">
+        <p id="folder-hint"></p>
+        <button class="primary" id="folder-submit" value="folder"></button>
+        <button type="button" id="cancel-folder-btn">Cancel <kbd>esc</kbd></button>
       </form>
     </dialog>
     <dialog id="rename-sheet" class="sheet" aria-labelledby="rename-title">

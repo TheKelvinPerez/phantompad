@@ -197,6 +197,7 @@ async fn set_icloud(app: AppHandle, enabled: bool) -> Result<IcloudStatus, Strin
 struct Library {
     folder: PathBuf,
     notes: Vec<LibraryNote>,
+    folders: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -287,7 +288,114 @@ async fn list_notes(app: AppHandle, archived: bool) -> Result<Library, String> {
             .cmp(&a.modified)
             .then_with(|| a.path.cmp(&b.path))
     });
-    Ok(Library { folder, notes })
+    let mut folders: Vec<String> = fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    folders.sort();
+    Ok(Library {
+        folder,
+        notes,
+        folders,
+    })
+}
+
+// Returns the path itself, or "name (2).ext", "name (3).ext" until it is free.
+fn unique(path: PathBuf) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned());
+    let mut target = path.clone();
+    for copy in 2.. {
+        if !target.exists() {
+            break;
+        }
+        target = path.with_file_name(match &extension {
+            Some(ext) => format!("{stem} ({copy}).{ext}"),
+            None => format!("{stem} ({copy})"),
+        });
+    }
+    target
+}
+
+// Moves a folder. If the target already exists the two are combined, and
+// notes with the same name are kept side by side.
+fn move_folder(source: &Path, target: &Path) -> Result<(), String> {
+    if !target.exists() {
+        fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
+        return fs::rename(source, target).map_err(|error| error.to_string());
+    }
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let destination = target.join(entry.file_name());
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            move_folder(&entry.path(), &destination)?;
+        } else {
+            fs::rename(entry.path(), unique(destination)).map_err(|error| error.to_string())?;
+        }
+    }
+    fs::remove_dir(source).map_err(|error| error.to_string())
+}
+
+fn folder_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) {
+        return Err("Enter a name without slashes, colons, or a leading period.".into());
+    }
+    Ok(name)
+}
+
+#[tauri::command]
+async fn create_folder(app: AppHandle, name: String) -> Result<(), String> {
+    let target = notes_folder(&app)?.join(folder_name(&name)?);
+    if target.exists() {
+        return Err("A folder with that name already exists.".into());
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn rename_folder(app: AppHandle, name: String, new_name: String) -> Result<(), String> {
+    let root = notes_folder(&app)?;
+    let (source, target) = (
+        root.join(folder_name(&name)?),
+        root.join(folder_name(&new_name)?),
+    );
+    if source == target {
+        return Ok(());
+    }
+    if !source.is_dir() {
+        return Err("That folder no longer exists.".into());
+    }
+    move_folder(&source, &target)
+}
+
+#[tauri::command]
+async fn set_folder_archived(app: AppHandle, name: String, archived: bool) -> Result<(), String> {
+    let root = notes_folder(&app)?;
+    let name = folder_name(&name)?.to_owned();
+    let (from, to) = if archived {
+        (root.clone(), root.join(ARCHIVE))
+    } else {
+        (root.join(ARCHIVE), root)
+    };
+    if !from.join(&name).is_dir() {
+        return Err("That folder no longer exists.".into());
+    }
+    move_folder(&from.join(&name), &to.join(&name))
 }
 
 #[tauri::command]
@@ -322,21 +430,7 @@ async fn set_archived(
     {
         return Err("Choose a note from your notes folder.".into());
     }
-    let mut target = to.join(&relative_path);
-    let stem = target
-        .file_stem()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let extension = target
-        .extension()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    for copy in 2.. {
-        if !target.exists() {
-            break;
-        }
-        target.set_file_name(format!("{stem} ({copy}).{extension}"));
-    }
+    let target = unique(to.join(&relative_path));
     fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
     fs::rename(source, target).map_err(|error| error.to_string())
 }
@@ -774,6 +868,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_notes,
             set_archived,
+            create_folder,
+            rename_folder,
+            set_folder_archived,
             rename_note,
             move_note,
             icloud_status,
@@ -828,7 +925,29 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_notes, render_markdown};
+    use super::{copy_notes, move_folder, render_markdown};
+
+    #[test]
+    fn moving_a_folder_onto_another_combines_them_without_losing_notes() {
+        let root = std::env::temp_dir().join(format!("phantompad-merge-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Imported")).unwrap();
+        std::fs::create_dir_all(root.join("songs")).unwrap();
+        std::fs::write(root.join("Imported/a.md"), "imported").unwrap();
+        std::fs::write(root.join("Imported/b.md"), "only here").unwrap();
+        std::fs::write(root.join("songs/a.md"), "song").unwrap();
+        move_folder(&root.join("Imported"), &root.join("songs")).unwrap();
+        assert!(!root.join("Imported").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("songs/a.md")).unwrap(),
+            "song"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("songs/a (2).md")).unwrap(),
+            "imported"
+        );
+        assert!(root.join("songs/b.md").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn copying_notes_never_overwrites_and_keeps_differing_copies() {
