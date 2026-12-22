@@ -55,8 +55,17 @@ button.primary { padding: 11px 16px; background: var(--primary); color: var(--pr
 button.primary:hover, #cue-next:not(:disabled):hover { background: var(--primary); filter: brightness(.94); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 kbd, code { font-family: ui-monospace, SFMono-Regular, monospace; }
-kbd { display: inline-flex; align-items: center; gap: 1px; white-space: nowrap; font-size: 11px; line-height: 1; color: var(--secondary); }
-kbd .icon { width: 1.15em; height: 1.15em; stroke-width: 2.2; }
+kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--secondary);
+}
+kbd .icon { width: .875em; height: .875em; stroke-width: 2.2; }
 .icon { width: 1em; height: 1em; flex: none; display: block; }
 [data-icon] { display: inline-flex; align-items: center; justify-content: center; }
 i, em { font-style: normal; }
