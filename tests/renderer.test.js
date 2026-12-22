@@ -426,7 +426,8 @@ test('folders can be created, renamed and archived from the filter pills', async
 test('Music Mode is opt-in and reads and cues the same draft without rewriting it', async () => {
   const text = [
     '## Verse 1', 'First line', 'Second line', '', '## Archive',
-    'Scratch line', '### More ideas', 'Nested scratch line',
+    'Scratch line', '# **Rewritten song**', '### More ideas',
+    '## **Alternative bars**', '> Draft lyric', '## Verse 2', 'Another draft lyric',
     '[Hook]', 'Repeat me', '[archive]', 'Final scratch line', ''
   ].join('\n');
   const h = setup({ openFile: async () => ({ filePath: '/song.md', content: text }) });
