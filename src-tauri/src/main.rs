@@ -828,9 +828,84 @@ tauri_nspanel::tauri_panel! {
     })
 }
 
+// The part of the title bar that must stay on a display to be draggable.
+#[cfg(any(target_os = "macos", test))]
+const GRIP: (f64, f64) = (120.0, 40.0);
+
+// Rectangles are (x, y, width, height) with y pointing up, as in AppKit.
+// Returns a new origin only when no display shows enough of the title bar.
+#[cfg(any(target_os = "macos", test))]
+fn reachable_origin(
+    pad: (f64, f64, f64, f64),
+    displays: &[(f64, f64, f64, f64)],
+) -> Option<(f64, f64)> {
+    let (x, y, width, height) = pad;
+    let distance = |origin: &(f64, f64)| (origin.0 - x).hypot(origin.1 - y);
+    displays
+        .iter()
+        .map(|&(left, bottom, w, h)| {
+            (
+                x.clamp(left + GRIP.0 - width, left + w - GRIP.0),
+                (y + height).clamp(bottom + GRIP.1, bottom + h) - height,
+            )
+        })
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .filter(|origin| distance(origin) > 0.5)
+}
+
+// Displays can sit at different heights, so a drag from one to another can
+// leave the title bar in the empty space above a display. Main thread only.
+#[cfg(target_os = "macos")]
+fn keep_reachable(app: &AppHandle) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    use objc2_foundation::{NSPoint, NSRect};
+    use tauri_nspanel::ManagerExt;
+
+    let (Some(main_thread), Ok(panel)) = (MainThreadMarker::new(), app.get_webview_panel(PAD))
+    else {
+        return;
+    };
+    let rect = |r: NSRect| (r.origin.x, r.origin.y, r.size.width, r.size.height);
+    let displays: Vec<_> = NSScreen::screens(main_thread)
+        .iter()
+        .map(|screen| rect(screen.visibleFrame()))
+        .collect();
+    let panel = panel.as_panel();
+    if let Some((x, y)) = reachable_origin(rect(panel.frame()), &displays) {
+        panel.setFrameOrigin(NSPoint::new(x, y));
+    }
+}
+
+// Waits for the mouse button to be released so a drag is never interrupted.
+#[cfg(target_os = "macos")]
+fn keep_reachable_after_drag(app: &AppHandle) {
+    use objc2_app_kit::NSEvent;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while NSEvent::pressedMouseButtons() != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        WAITING.store(false, Ordering::SeqCst);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || keep_reachable(&handle));
+    });
+}
+
 fn show_pad(app: &AppHandle, focus: bool) {
     if let Some(window) = app.get_webview_window(PAD) {
         let _ = window.unminimize();
+        #[cfg(target_os = "macos")]
+        {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || keep_reachable(&handle));
+        }
 
         #[cfg(target_os = "macos")]
         {
@@ -963,11 +1038,16 @@ fn main() {
             minimize_window,
             exit_app
         ])
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            #[cfg(target_os = "macos")]
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                keep_reachable_after_drag(window.app_handle());
+            }
+            _ => {}
         })
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1001,7 +1081,28 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_notes, move_folder, render_markdown};
+    use super::{copy_notes, move_folder, reachable_origin, render_markdown};
+
+    #[test]
+    fn the_title_bar_always_stays_on_a_display() {
+        let displays = [(0.0, 0.0, 2560.0, 1415.0), (2560.0, 0.0, 1728.0, 1085.0)];
+        for (name, x, y, expected) in [
+            ("in view", 100.0, 300.0, None),
+            ("spans both", 2400.0, 300.0, None),
+            ("bottom hangs off", 100.0, -800.0, None),
+            (
+                "above the lower display",
+                3259.0,
+                310.0,
+                Some((3259.0, 145.0)),
+            ),
+            ("below every display", 100.0, -1000.0, Some((100.0, -900.0))),
+            ("display unplugged", 6000.0, 0.0, Some((4168.0, 0.0))),
+        ] {
+            let pad = (x, y, 417.0, 940.0);
+            assert_eq!(reachable_origin(pad, &displays), expected, "{name}");
+        }
+    }
 
     #[test]
     fn moving_a_folder_onto_another_combines_them_without_losing_notes() {
