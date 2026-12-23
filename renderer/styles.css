@@ -385,6 +385,9 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 .switch:checked::after { transform: translateX(16px); }
 .switch:focus-visible { outline-offset: 2px; }
 .sheet-row .select { margin-left: auto; }
+.stepper { display: flex; flex: none; align-items: center; gap: 4px; }
+.stepper button { width: 36px; padding: 7px 0; font-weight: 620; }
+.stepper output { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 
 @font-face {
   font-family: Geist;
@@ -452,7 +455,7 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 #song-lyrics .cue-current {
   background: linear-gradient(105deg, var(--hover), var(--control));
   border-radius: 14px;
-  font-size: clamp(24px, 8vw, 34px);
+  font-size: clamp(24px, calc(8vw * var(--zoom, 1)), 34px);
   font-weight: 650;
   line-height: 1.15;
 }
@@ -461,8 +464,11 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 #cue-actions button { flex: 1; }
 #cue-actions button:disabled { opacity: .45; }
 #lyric-commands { right: auto; max-width: calc(100% - 46px); overflow-y: auto; }
-@media (max-width: 330px) {
-  #view-switch button { padding-inline: 4px; }
-  .title-bar:has(#cue-mode-btn:not([hidden])) { grid-template-columns: auto 1fr auto; }
-  .title-bar:has(#cue-mode-btn:not([hidden])) .window-btn { min-width: 24px; }
+/* A narrow or zoomed pad moves the view switch below the title. */
+@media (max-width: 380px) {
+  .view-switch { grid-row: 2; grid-column: 1 / -1; }
+  .view-switch button { flex: 1; padding-block: 5px; }
+}
+@media (max-width: 250px) {
+  .sheet-row { flex-wrap: wrap; }
 }

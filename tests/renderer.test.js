@@ -8,7 +8,7 @@ function setup(overrides = {}, preferences = new Map()) {
   const node = (id = '') => ({
     value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
     hidden: id === 'preview' || id === 'editor',
-    setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute() {}, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
     handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
     children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
@@ -37,6 +37,7 @@ function setup(overrides = {}, preferences = new Map()) {
     createNote: async (folder, name) => ({ filePath: `/notes/${folder}/${name}.md`, content: '', outsideLibrary: false }),
     saveFile: async () => '/note.md',
     confirmUnsaved: async () => 'cancel', showError: async message => errors.push(message),
+    setZoom: async () => {},
     onQuitRequest: handler => requestQuit = handler,
     ...overrides
   };
@@ -488,9 +489,14 @@ test('the Music Mode slash menu inserts a Markdown heading through the editor', 
   const h = setup({ openFile: async () => ({ filePath: '/song.md', content: '' }) });
   await h.run('openFile()');
   h.element('music-toggle').handlers.click();
-  for (const [command, label] of [['/ho', 'Hook'], ['/ar', 'Archive']]) {
+  const verses = '\n## Verse\nOne\n## Verse 2\nTwo';
+  for (const [command, label, rest = ''] of [
+    ['/ho', 'Hook'], ['/ar', 'Archive'], ['/intro', 'Intro'], ['/verse', 'Verse 1'],
+    ['/verse', 'Verse 3', verses], ['/verse 2', 'Verse 2'], ['/Verse 12', 'Verse 12', verses],
+    ['/hook intro', 'Hook Intro'], ['/pre-chorus 2', 'Pre-Chorus 2']
+  ]) {
     h.element('editor').setSelectionRange(command.length, command.length);
-    h.edit(command);
+    h.edit(command + rest);
     assert.equal(h.element('lyric-commands').children[0].textContent, label);
     assert.equal(h.element('lyric-commands').style.top, '144px');
     h.element('editor').scrollTop = 30;
@@ -504,6 +510,19 @@ test('the Music Mode slash menu inserts a Markdown heading through the editor', 
   }
 });
 
+test('Command plus, minus and zero resize the pad and the size survives a relaunch', async () => {
+  const preferences = new Map();
+  const sizes = [];
+  const launch = () => setup({ setZoom: async scale => sizes.push(scale) }, preferences);
+  const h = launch();
+  const press = key => h.documentHandlers.keydown({ key, metaKey: true, preventDefault() {} });
+  for (const key of ['=', '+', '-', '0', '-', '-', '-']) await press(key);
+  assert.deepEqual(sizes, [1.1, 1.25, 1.1, 1, 0.9, 0.8, 0.8]);
+  for (let i = 0; i < 9; i++) await press('=');
+  assert.equal(sizes.at(-1), 2);
+  assert.equal(launch().element('zoom-value').textContent, '200%');
+  assert.equal(sizes.at(-1), 2);
+});
 
 test('an archive-only draft does not expose the scratch section or cue controls', async () => {
   const h = setup({

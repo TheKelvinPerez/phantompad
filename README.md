@@ -59,6 +59,8 @@ replacing its application bundle.
 | Open file | Command + O |
 | Save | Command + S |
 | Quit with unsaved-change protection | Command + Q |
+| Make text and buttons bigger or smaller | Command + Plus, Command + Minus |
+| Return to normal size | Command + 0 |
 | Hide from the editor | Escape |
 
 ## Build from source

@@ -7,6 +7,7 @@ let autoSaveInterval = null;
 let hasUnsavedChanges = false;
 let isDarkMode = false;
 let userOpacity = 0.85; // what the slider says
+let zoom = 100;
 let dimWhenUnfocused = true;
 let isWindowFocused = document.hasFocus();
 let pendingSave = null;
@@ -65,6 +66,9 @@ const lyricLabels = [
 const opacitySlider = document.getElementById('opacity-slider');
 const opacityValue = document.getElementById('opacity-value');
 const dimToggle = document.getElementById('dim-toggle');
+const zoomOut = document.getElementById('zoom-out');
+const zoomIn = document.getElementById('zoom-in');
+const zoomValue = document.getElementById('zoom-value');
 const newBtn = document.getElementById('new-btn');
 const openBtn = document.getElementById('open-btn');
 const saveBtn = document.getElementById('save-btn');
@@ -82,6 +86,7 @@ const statusMeta = document.getElementById('status-meta');
 const NEW_FOLDER = '__new-folder__';
 const AUTO_SAVE_MS = 2000;
 const DIM_OPACITY = 0.25;
+const ZOOM_LEVELS = [80, 90, 100, 110, 125, 150, 175, 200];
 
 // ---------------------------------------------------------------------------
 // Custom select
@@ -219,7 +224,27 @@ function applyTheme() {
   updateBackgroundColor();
 }
 
+function setZoom(next) {
+  zoom = next;
+  zoomValue.textContent = `${zoom}%`;
+  zoomOut.disabled = zoom === ZOOM_LEVELS[0];
+  zoomIn.disabled = zoom === ZOOM_LEVELS.at(-1);
+  localStorage.setItem('zoom', zoom);
+  // Viewport units shrink as the page zooms, so styles scale them back up.
+  document.body.style.setProperty('--zoom', zoom / 100);
+  void window.padAPI.setZoom(zoom / 100);
+}
+
+function stepZoom(direction) {
+  setZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) + direction] ?? zoom);
+}
+
+zoomOut.addEventListener('click', () => stepZoom(-1));
+zoomIn.addEventListener('click', () => stepZoom(1));
+
 function initTheme() {
+  const savedZoom = Number(localStorage.getItem('zoom'));
+  if (ZOOM_LEVELS.includes(savedZoom)) setZoom(savedZoom);
   themeSelect.value = localStorage.getItem('theme') || 'dark';
   const savedOpacity = localStorage.getItem('opacity');
   if (savedOpacity !== null) opacitySlider.value = savedOpacity;
@@ -506,14 +531,31 @@ cueNext.addEventListener('click', () => stepCue(1));
 function lyricCommandMatch() {
   const caret = editor.selectionStart;
   const start = caret ? editor.value.lastIndexOf('\n', caret - 1) + 1 : 0;
-  const command = editor.value.slice(start, caret).match(/^\/([a-z -]*)$/i);
+  const command = editor.value.slice(start, caret).match(/^\/([a-z\d -]*)$/i);
   if (caret !== editor.selectionEnd || !command || /[^\s]/.test(
     editor.value.slice(caret).split('\n', 1)[0]
   )) return null;
-  return {
-    start, caret,
-    labels: lyricLabels.filter(label => label.toLowerCase().startsWith(command[1].toLowerCase()))
-  };
+  return { start, caret, labels: lyricHeadings(command[1].trim().toLowerCase()) };
+}
+
+function lyricHeadings(query) {
+  return lyricLabels.flatMap(label => {
+    const name = label.toLowerCase();
+    if (name.startsWith(query)) return label === 'Verse' ? nextVerse() : label;
+    if (!query.startsWith(`${name} `)) return [];
+    const detail = query.slice(name.length).trim();
+    // Only a numbered Archive is still recognized as one and kept out of Cue.
+    if (label === 'Archive' && !/^\d+$/.test(detail)) return [];
+    return `${label} ${detail.replace(/(^|[ -])[a-z]/g, letter => letter.toUpperCase())}`;
+  });
+}
+
+function nextVerse() {
+  const numbers = readLyricSections().map(({ name }) => {
+    const verse = name.match(/^verse(?: (\d+))?$/i);
+    return verse ? Number(verse[1] ?? 1) : 0;
+  });
+  return `Verse ${Math.max(0, ...numbers) + 1}`;
 }
 
 function insertLyricHeading(label) {
@@ -1401,6 +1443,12 @@ editor.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('keydown', async (e) => {
+  if ((e.metaKey || e.ctrlKey) && ['=', '+', '-', '_', '0'].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === '0') setZoom(100);
+    else stepZoom(['=', '+'].includes(e.key) ? 1 : -1);
+    return;
+  }
   if (document.querySelector?.('dialog[open]')) return;
   if (musicView === 'cue' && !cueActions.hidden && !e.defaultPrevented
     && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing) {

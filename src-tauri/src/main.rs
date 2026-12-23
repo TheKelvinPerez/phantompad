@@ -809,6 +809,11 @@ fn hide_window(window: WebviewWindow) -> tauri::Result<()> {
 }
 
 #[tauri::command]
+fn set_zoom(window: WebviewWindow, scale: f64) -> tauri::Result<()> {
+    window.set_zoom(scale)
+}
+
+#[tauri::command]
 fn minimize_window(window: WebviewWindow) -> tauri::Result<()> {
     window.minimize()
 }
@@ -1036,6 +1041,7 @@ fn main() {
             open_link,
             hide_window,
             minimize_window,
+            set_zoom,
             exit_app
         ])
         .on_window_event(|window, event| match event {

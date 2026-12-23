@@ -80,6 +80,14 @@
         <span id="theme-label">Theme</span>
         <div class="select" id="theme-select" aria-labelledby="theme-label"></div>
       </div>
+      <div class="sheet-row" role="group" aria-labelledby="zoom-label">
+        <span id="zoom-label">Size</span>
+        <div class="stepper">
+          <button id="zoom-out" type="button" aria-label="Smaller">−</button>
+          <output id="zoom-value">100%</output>
+          <button id="zoom-in" type="button" aria-label="Bigger">+</button>
+        </div>
+      </div>
       <label class="sheet-row" for="dim-toggle">
         <span>Fade when I click away</span>
         <input type="checkbox" class="switch" role="switch" id="dim-toggle" checked>
@@ -97,6 +105,8 @@
         <div><dt>Open a file</dt><dd><kbd>⌘O</kbd></dd></div>
         <div><dt>Save now</dt><dd><kbd>⌘S</kbd></dd></div>
         <div><dt>Write or Preview</dt><dd><kbd>⌘E</kbd></dd></div>
+        <div><dt>Bigger or smaller</dt><dd><kbd>⌘+ ⌘−</kbd></dd></div>
+        <div><dt>Normal size</dt><dd><kbd>⌘0</kbd></dd></div>
         <div><dt>Cue previous line</dt><dd><kbd>↑ ← ⌃F</kbd></dd></div>
         <div><dt>Cue next line</dt><dd><kbd>↓ → ⌃G</kbd></dd></div>
         <div><dt>Back to notes</dt><dd><kbd>⌘[</kbd></dd></div>

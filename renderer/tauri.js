@@ -20,6 +20,7 @@ window.padAPI = {
   showError: message => invoke('show_error', { message }),
   renderMarkdown: source => invoke('render_markdown', { source }),
   openLink: url => invoke('open_link', { url }),
+  setZoom: scale => invoke('set_zoom', { scale }),
   minimizeWindow: () => invoke('minimize_window'),
   hideWindow: () => invoke('hide_window'),
   quitApp: () => invoke('exit_app'),
