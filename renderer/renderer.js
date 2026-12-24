@@ -888,9 +888,14 @@ function showTimes() {
     const plan = document.createElement('i');
     const real = document.createElement('i');
     name.textContent = step.name;
-    times.textContent = `${duration(step.spent)} of ${duration(step.minutes * MINUTE)}`;
+    const spent = document.createElement('strong');
+    const planned = document.createElement('span');
+    spent.textContent = duration(step.spent);
+    planned.textContent = ` of ${duration(step.minutes * MINUTE)}`;
+    times.append(spent, planned);
+    if (step.spent > step.minutes * MINUTE) row.className = 'over';
     plan.className = 'plan';
-    real.className = step.spent > step.minutes * MINUTE ? 'real over' : 'real';
+    real.className = 'real';
     plan.style.width = `${step.minutes * MINUTE / longest * 100}%`;
     real.style.width = `${step.spent / longest * 100}%`;
     bar.append(plan, real);

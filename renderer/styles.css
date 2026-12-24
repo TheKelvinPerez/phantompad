@@ -513,6 +513,18 @@ body.dark-mode {
 #chain-name { overflow: hidden; text-overflow: ellipsis; }
 #chain-total { flex: none; }
 #song-chain[data-timer="paused"]:not([data-state="finished"]) #chain-time { opacity: .5; }
+#song-chain[data-state="finished"] .chain-now::before {
+  content: "✓";
+  width: 32px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 32px;
+  text-align: center;
+}
+#song-chain[data-state="finished"] #chain-next,
 #song-chain[data-state="working"]:not([data-timer="running"]) #chain-toggle {
   background: var(--primary);
   color: var(--primary-ink);
@@ -573,12 +585,16 @@ body.dark-mode {
 
 .times-list { margin: 12px 0 0; padding: 0; list-style: none; }
 .times-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 6px 0; }
-.times-list li span + span { color: var(--secondary); font-variant-numeric: tabular-nums; }
-.times-list div { position: relative; grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--control); }
+.times-list li > span + span { color: var(--secondary); font-variant-numeric: tabular-nums; }
+.times-list div { position: relative; grid-column: 1 / -1; height: 6px; }
 .times-list i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
-.times-list .plan { z-index: 1; border-right: 2px solid var(--ink); border-radius: 0; }
+.times-list .plan { background: var(--hover); }
 .times-list .real { background: var(--accent); }
-.times-list .real.over { background: var(--warm-accent); }
+.times-list strong { color: var(--ink); font-weight: 650; }
+/* Past the plan, a gap in the bar marks where the planned time ended. */
+.times-list .over .plan { z-index: 1; border-right: 2px solid var(--sheet); border-radius: 0; background: none; }
+.times-list .over .real { background: var(--warm-accent); }
+.times-list .over strong { color: var(--warm-accent); }
 .slowest-step { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--control); }
 .sheet .slowest-step p { margin: 0; color: var(--ink); font-size: 13px; }
 .slowest-step button { width: 100%; margin-top: 10px; }

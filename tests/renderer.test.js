@@ -726,7 +726,8 @@ test('three finished songs name the slowest step and retime it for new songs onl
     assert.equal(pad.element('times-sheet').open, true);
     assert.equal(pad.element('slowest-step').hidden, id < 3);
   }
-  assert.equal(pad.element('times-list').children[3].children[1].textContent, '1h 2m of 45m');
+  assert.deepEqual(pad.element('times-list').children[3].children[1].children.map(part => part.textContent),
+    ['1h 2m', ' of 45m']);
   assert.match(pad.text('slowest-text'), /^Write is your slowest step/);
   pad.element('slowest-btn').onclick();
   id = 4;
