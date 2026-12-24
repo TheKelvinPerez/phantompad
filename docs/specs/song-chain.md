@@ -1,6 +1,6 @@
 # Song chain
 
-Status: draft, waiting for approval. No code yet.
+Status: approved by Kavaziel on 23 December 2026. Design comes first, in Doop.
 
 ## Problem
 
@@ -30,8 +30,10 @@ floats over Ableton, so the chain is always in sight.
 - Accept: a song note shows all seven steps with the current one lit and its time left (evidence: screenshot)
 - Accept: other notes look exactly as they do today (evidence: test)
 
-**C2.** As a user, I want one button to run it, so that it never interrupts the music
-- Accept: Start begins the timer, and Next step moves on (evidence: test)
+**C2.** As a user, I want a timer I can always see, start and pause, so that it never interrupts the music
+- Accept: the time left is always visible on a song note, in Write, Preview, Song and Cue (evidence: screenshot)
+- Accept: one button starts, pauses and resumes the timer, and a paused timer looks clearly paused (evidence: test)
+- Accept: Next step moves on (evidence: test)
 - Accept: when time ends the chain changes color and offers Next step or 10 more minutes, with no sound and without taking focus from Ableton (evidence: manual QA)
 
 **C3.** As a user, I want to go back or skip, so that the chain fits how songs really go
