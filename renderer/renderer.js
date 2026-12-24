@@ -870,7 +870,9 @@ chainMore.addEventListener('click', async () => {
 });
 // Keep the caret in the lyrics when a chain button is pressed.
 chain.addEventListener('mousedown', event => event.preventDefault());
-window.addEventListener('resize', fitChain);
+// Anything that moves the chain also resizes the lyrics below it.
+const chainObserver = new ResizeObserver(fitChain);
+for (const area of [editor, preview, songLyrics]) chainObserver.observe(area);
 document.addEventListener('visibilitychange', countSongTime);
 
 function showTimes() {
@@ -975,11 +977,13 @@ function showParts() {
     await openFile(async () => {
       const note = await createNote('Best parts', name);
       await finishSong();
-      created = true;
-      return { ...note, content };
+      created = Boolean(note);
+      return note;
     });
     if (!created) return;
+    editor.value = content;
     hasUnsavedChanges = true;
+    updateStatus();
     await saveFile();
   }, { once: true });
   partsSheet.showModal();
@@ -1379,7 +1383,6 @@ function saveFile(copy = false) {
         loadSong();
       }
       if (options.destination) externalNote.hidden = true;
-      fitChain();
       hasUnsavedChanges = editor.value !== content;
       startAutoSave();
       updateStatus();

@@ -51,6 +51,7 @@ function setup(overrides = {}, preferences = new Map(), clock = { awake: 0, wall
       setItem: (key, value) => preferences.set(key, String(value)),
       removeItem: key => preferences.delete(key) },
     setInterval: (fn, ms) => { ticks.set(ms, fn); return ms; }, clearInterval: ms => ticks.delete(ms), console,
+    ResizeObserver: class { observe() {} },
     Date: class extends Date { static now() { return clock.wall; } }
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
