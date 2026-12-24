@@ -585,7 +585,11 @@ function songPad({ preferences = new Map(), note = {}, ...overrides } = {}) {
   }
   return {
     ...h, clock, preferences, writes, text,
-    open: () => h.run('openFile()'),
+    // Opens the song and switches its steps on, unless they already are.
+    async open() {
+      await h.run('openFile()');
+      if (text('chain-switch') === 'Show song steps') await h.element('chain-switch').handlers.click();
+    },
     click: id => h.element(id).handlers.click(),
     step: index => h.element('chain-steps').children[index].children[0],
     stepNames: () => h.element('chain-steps').children.map(item => item.children[0].title),
@@ -601,8 +605,10 @@ function songPad({ preferences = new Map(), note = {}, ...overrides } = {}) {
 
 test('a song shows its chain and counts only running time, and other notes show nothing', async () => {
   const pad = songPad();
-  await pad.open();
-  assert.equal(pad.element('song-chain').hidden, false);
+  await pad.run('openFile()');
+  assert.deepEqual([pad.element('song-chain').hidden, pad.text('chain-switch')], [true, 'Show song steps']);
+  await pad.click('chain-switch');
+  assert.deepEqual([pad.element('song-chain').hidden, pad.text('chain-switch')], [false, 'Hide song steps']);
   assert.deepEqual(pad.stepNames(),
     ['Beat', 'Freestyle', 'Mine', 'Write', 'Record', 'Fit the beat', 'Rough mix']);
   assert.deepEqual([pad.lit(), pad.text('chain-time'), pad.text('chain-toggle-label')], [0, '45:00', 'Start']);
@@ -623,14 +629,20 @@ test('a song shows its chain and counts only running time, and other notes show 
   await pad.step(0).handlers.click();
   assert.deepEqual([pad.lit(), pad.text('chain-time'), pad.text('chain-total')], [0, '35:00', '15m of 20h']);
 
+  await pad.click('chain-switch');
+  assert.equal(pad.element('song-chain').hidden, true);
+  await pad.work(30);
+  await pad.click('chain-switch');
+  assert.deepEqual([pad.text('chain-time'), state(pad)], ['35:00', 'Paused · Beat']);
+
   pad.edit('Lyric\nNew line\n');
   await pad.tick();
   assert.deepEqual(pad.writes, ['Lyric\nNew line\n']);
 
   const plain = songPad({ note: { filePath: '/notes/Shopping.md' } });
-  await plain.open();
+  await plain.run('openFile()');
   assert.equal(plain.element('song-chain').hidden, true);
-  assert.equal(plain.element('steps-btn').hidden, true);
+  assert.equal(plain.element('chain-switch').hidden, true);
 });
 
 test('sleep is not counted and leaves the timer paused, and a late tick is counted in full', async () => {

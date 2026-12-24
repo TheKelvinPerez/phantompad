@@ -59,6 +59,7 @@ const songSections = document.getElementById('song-sections');
 const songLyrics = document.getElementById('song-lyrics');
 const cueActions = document.getElementById('cue-actions');
 const cueBack = document.getElementById('cue-back');
+const chainSwitch = document.getElementById('chain-switch');
 const stepsBtn = document.getElementById('steps-btn');
 const cueNext = document.getElementById('cue-next');
 const lyricCommands = document.getElementById('lyric-commands');
@@ -380,7 +381,7 @@ function syncMusicControls() {
   musicToggle.textContent = musicEnabled ? 'Disable Music Mode' : 'Enable Music Mode';
   musicToggle.setAttribute('aria-pressed', String(musicEnabled));
   previewModeBtn.hidden = musicEnabled;
-  songModeBtn.hidden = cueModeBtn.hidden = stepsBtn.hidden = !musicEnabled;
+  songModeBtn.hidden = cueModeBtn.hidden = !musicEnabled;
   songModeBtn.setAttribute('aria-pressed', String(musicView === 'sheet'));
   cueModeBtn.setAttribute('aria-pressed', String(musicView === 'cue'));
   musicReader.hidden = !musicView;
@@ -690,17 +691,37 @@ function duration(ms) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+const newSteps = () => recipe.map(step => ({ ...step, spent: 0, extra: 0 }));
+const findSong = () => songs.find(({ fileId }) => fileId && fileId === currentFileId)
+  ?? songs.find(({ path }) => path === currentFilePath);
+
+// The chain stays away until it is switched on for a song.
 function loadSong() {
-  song = !musicEnabled || !currentFilePath ? null
-    : songs.find(({ fileId }) => fileId && fileId === currentFileId)
-      ?? songs.find(({ path }) => path === currentFilePath)
-      ?? { current: 0, steps: recipe.map(step => ({ ...step, spent: 0, extra: 0 })) };
-  if (song) {
-    song.path = currentFilePath;
-    song.fileId = currentFileId ?? song.fileId;
+  const record = musicEnabled && currentFilePath ? findSong() : null;
+  if (record) {
+    record.path = currentFilePath;
+    record.fileId = currentFileId ?? record.fileId;
   }
+  song = record?.on ? record : null;
+  // Edited steps still reach a song until its first start or step change.
+  if (song && !song.started) song.steps = newSteps();
   drawChain();
 }
+
+chainSwitch.addEventListener('click', async () => {
+  dropdownMenu.classList.remove('show');
+  menuBtn.setAttribute('aria-expanded', 'false');
+  if (songTiming) await pauseSong();
+  let record = findSong();
+  if (!record) {
+    record = { path: currentFilePath, fileId: currentFileId, current: 0, steps: newSteps() };
+    songs.push(record);
+  }
+  record.on = !record.on;
+  loadSong();
+  saveSongs();
+  editor.focus();
+});
 
 function noteRelocated(moved) {
   migrateRelocatedMusicPreference(moved);
@@ -755,10 +776,10 @@ async function startSong() {
   const started = song;
   const awake = await window.padAPI.awakeTime();
   if (song !== started || songTiming) return;
-  if (!songs.includes(song)) songs.push(song);
   lastAwake = awake;
   lastWall = Date.now();
   songTiming = true;
+  song.started = true;
   songInterval = setInterval(countSongTime, 1000);
   saveSongs();
   updateChain();
@@ -773,7 +794,7 @@ async function pauseSong() {
 async function goToStep(index) {
   await countSongTime();
   song.current = index;
-  if (!songs.includes(song)) songs.push(song);
+  song.started = true;
   saveSongs();
   drawChain();
 }
@@ -781,13 +802,15 @@ async function goToStep(index) {
 async function finishSong() {
   await pauseSong();
   song.finished = Date.now();
-  if (!songs.includes(song)) songs.push(song);
   saveSongs();
   drawChain();
 }
 
 function drawChain() {
-  chain.hidden = !song;
+  chain.hidden = stepsBtn.hidden = !song;
+  chainSwitch.hidden = !musicEnabled || !currentFilePath;
+  chainSwitch.textContent = song ? 'Hide song steps' : 'Show song steps';
+  chainSwitch.setAttribute('aria-pressed', String(Boolean(song)));
   chainSteps.replaceChildren();
   if (song) {
     for (const [index, step] of song.steps.entries()) {
@@ -993,7 +1016,7 @@ function showParts() {
 function saveRecipe(next) {
   recipe = next;
   localStorage.setItem('song-steps', JSON.stringify(recipe));
-  if (song && !songs.includes(song)) loadSong();
+  loadSong();
 }
 
 let draftSteps = [];

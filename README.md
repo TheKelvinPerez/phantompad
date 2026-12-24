@@ -28,8 +28,9 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 - Open and save Markdown or plain text files, including files in an Obsidian vault.
 - Autosave every two seconds after a file has a saved location.
 - Save, discard, and cancel protection before opening, creating, or quitting a note.
-- A song chain for song notes: the steps of a song, a timer for the current one,
-  a 20 hour limit, and planned against real time when the song is finished.
+- An optional song chain for song notes. Choose Show song steps in the menu to see
+  the steps of a song, a timer for the current one, a 20 hour limit, and planned
+  against real time when the song is finished.
 - Light and dark themes, optional dimming, and persistent window bounds.
 - Native system sans serif typography and a dedicated app icon.
 - Launch from Vicinae or another macOS application launcher.
