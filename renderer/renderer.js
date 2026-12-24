@@ -12,6 +12,10 @@ let dimWhenUnfocused = true;
 let isWindowFocused = document.hasFocus();
 let pendingSave = null;
 let changingFile = false;
+// What the open note's file held when PhantomPad last read or wrote it.
+let diskContent = null;
+let outsideChange = null;
+let resolvingChange = false;
 let isPreview = false;
 let musicEnabled = false;
 let musicView = '';
@@ -671,8 +675,155 @@ async function confirmReplace(useNativeDialog = false) {
     });
   }
   if (choice === 'discard') return true;
-  if (choice === 'save') return await saveFile() && !hasUnsavedChanges;
+  if (choice === 'save') {
+    if (await saveFile()) return !hasUnsavedChanges;
+    // The pad can be hidden when quitting, so say why it is still open.
+    if (outsideChange && useNativeDialog) {
+      await window.padAPI.showError(`${outsideChange.text} Open PhantomPad to choose what to keep.`);
+    }
+  }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Changes made outside PhantomPad
+// ---------------------------------------------------------------------------
+
+// Loads outside changes when the pad comes back into use. Unsaved edits are
+// left alone here, because saving them runs its own check.
+async function refreshOpenNote() {
+  const busy = () => changingFile || pendingSave || hasUnsavedChanges || resolvingChange;
+  if (!currentFilePath || busy()) return;
+  const path = currentFilePath;
+  let latest;
+  try {
+    latest = await window.padAPI.readNote(path);
+  } catch {
+    return; // Saving reports a file that cannot be reached.
+  }
+  if (path !== currentFilePath || busy() || latest === diskContent) return;
+  if (latest === null) {
+    hasUnsavedChanges = true;
+    updateStatus();
+    showOutsideChange(null);
+  } else {
+    showDiskVersion(latest);
+  }
+}
+window.addEventListener('focus', refreshOpenNote);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshOpenNote();
+});
+
+function showDiskVersion(content) {
+  const before = editor.value;
+  const { selectionStart, selectionEnd, scrollTop } = editor;
+  const lyricsScroll = songLyrics.scrollTop;
+  editor.value = content;
+  const after = editor.value;
+  // Stay on the same words when the change is entirely above or below them.
+  const keep = position => {
+    if (after.startsWith(before.slice(0, position))) return position;
+    const rest = before.slice(position);
+    return after.endsWith(rest) ? after.length - rest.length : Math.min(position, after.length);
+  };
+  editor.setSelectionRange(keep(selectionStart), keep(selectionEnd));
+  editor.scrollTop = scrollTop;
+  diskContent = content;
+  hasUnsavedChanges = false;
+  lyricCommands.hidden = true;
+  clearOutsideChange();
+  updateStatus();
+  if (musicView) {
+    renderMusic();
+    songLyrics.scrollTop = lyricsScroll;
+  }
+}
+
+function clearOutsideChange() {
+  outsideChange = null;
+  document.getElementById('outside-change').hidden = true;
+}
+
+function showOutsideMessage(text, choices) {
+  document.getElementById('outside-text').textContent = text;
+  const actions = document.getElementById('outside-actions');
+  actions.replaceChildren();
+  for (const [index, [label, act]] of choices.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (index === 0) button.className = 'primary';
+    button.addEventListener('click', act);
+    actions.append(button);
+  }
+  document.getElementById('outside-change').hidden = false;
+}
+
+// Asks in the pad instead of a dialog, so typing is never interrupted.
+function showOutsideChange(outside) {
+  // Autosave keeps checking. Leave the buttons alone while nothing is new.
+  if (outsideChange && outsideChange.outside === outside) return;
+  const added = outside?.startsWith(diskContent) ? outside.slice(diskContent.length) : '';
+  const text = outside === null
+    ? 'This note was moved or deleted. Your writing is still here.'
+    : added ? 'Something else added lines to this note while you were writing. Nothing is lost.'
+      : 'Something else changed this note while you were writing. Nothing is lost. The version you don’t pick is saved as a second note.';
+  outsideChange = { outside, text };
+  const choose = keep => () => resolveOutsideChange(outside, keep);
+  showOutsideMessage(text, outside === null ? [['Save as a new note', async () => {
+      if (pendingSave) await pendingSave;
+      await saveFile(true);
+    }]]
+    : added ? [
+      ['Add them to mine', choose(() => {
+        const gap = editor.value.endsWith('\n') || added.startsWith('\n') ? '' : '\n';
+        const { selectionStart, selectionEnd, scrollTop } = editor;
+        editor.value += gap + added;
+        editor.setSelectionRange(selectionStart, selectionEnd);
+        editor.scrollTop = scrollTop;
+      })],
+      ['Keep as two notes', choose(keepMine(outside))]
+    ] : [
+      ['Keep mine here', choose(keepMine(outside))],
+      ['Use the other version', choose(async () => {
+        const copy = await window.padAPI.saveBeside(currentFilePath, 'my edits', editor.value);
+        showDiskVersion(outside);
+        return copy;
+      })]
+    ]);
+}
+
+const keepMine = outside => () =>
+  window.padAPI.saveBeside(currentFilePath, 'other version', outside);
+
+async function resolveOutsideChange(outside, keep) {
+  if (resolvingChange || changingFile) return;
+  resolvingChange = changingFile = true;
+  editor.readOnly = true; // Nothing typed can fall between the two versions.
+  try {
+    if (pendingSave) await pendingSave;
+    if (outsideChange?.outside !== outside) return;
+    const copy = await keep();
+    if (outsideChange) {
+      // The other version is safe now, so saving over exactly it is fine.
+      diskContent = outside;
+      clearOutsideChange();
+      hasUnsavedChanges = true;
+      updateStatus();
+      if (musicView) renderMusic();
+      await saveFile();
+    }
+    if (copy && !outsideChange) {
+      showOutsideMessage(`Both versions are safe. The second one is “${fileName(copy)}”.`,
+        [['OK', clearOutsideChange]]);
+    }
+  } catch (error) {
+    await window.padAPI.showError(`Could not keep both versions: ${error.message ?? error}. Your writing is still in the editor.`);
+  } finally {
+    editor.readOnly = false;
+    resolvingChange = changingFile = false;
+  }
 }
 
 function renderNotes() {
@@ -873,6 +1024,8 @@ async function openFile(pickFile = window.padAPI.openFile) {
       sectionIndex = cueIndex = 0;
       lyricCommands.hidden = true;
       editor.value = result.content;
+      diskContent = result.content;
+      clearOutsideChange();
       editorScroll = preview.scrollTop = 0;
       currentFilePath = result.filePath;
       externalNote.hidden = !result.outsideLibrary;
@@ -955,10 +1108,13 @@ function saveFile(copy = false) {
         ? await firstSaveDestination(content) : {};
       if (!options) return false;
       const filePath = await window.padAPI.saveFile(
-        existingPath, content, options.filename, options.destination
+        existingPath, content, options.filename, options.destination,
+        ...existingPath ? [diskContent] : []
       );
       if (!filePath) return false;
       currentFilePath = filePath;
+      diskContent = content;
+      if (outsideChange) clearOutsideChange();
       if (filePath !== existingPath) {
         currentFileId = null;
         if (musicEnabled) localStorage.setItem(`music-mode:${filePath}`, 'true');
@@ -972,6 +1128,10 @@ function saveFile(copy = false) {
       updateStatus();
       return true;
     } catch (error) {
+      if (error.conflict) {
+        showOutsideChange(error.outside);
+        return false;
+      }
       stopAutoSave();
       await window.padAPI.showError(`Could not save the file: ${error.message ?? error}. Your changes are still in the editor. Try Save again.`);
       return false;
@@ -1015,6 +1175,8 @@ allNotesBtn.addEventListener('click', async () => {
   try {
     if (!await confirmReplace()) return;
     editor.value = '';
+    clearOutsideChange();
+    diskContent = null;
     currentFilePath = null;
     currentFileId = null;
     externalNote.hidden = true;

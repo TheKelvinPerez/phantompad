@@ -26,6 +26,8 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 - A macOS panel that follows workspace changes without taking over the active app.
 - Switch between Markdown source and a rendered preview from the top bar.
 - Open and save Markdown or plain text files, including files in an Obsidian vault.
+- Picks up changes other apps make to the open note, and asks before saving when
+  you both changed it.
 - Autosave every two seconds after a file has a saved location.
 - Save, discard, and cancel protection before opening, creating, or quitting a note.
 - Light and dark themes, optional dimming, and persistent window bounds.

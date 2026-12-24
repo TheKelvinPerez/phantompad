@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const vm = require('node:vm');
 
 function setup(overrides = {}, preferences = new Map()) {
@@ -27,6 +29,7 @@ function setup(overrides = {}, preferences = new Map()) {
     return elements.get(id);
   };
   const commands = [];
+  const windowHandlers = {};
   const documentHandlers = {};
   let tick;
   let requestQuit;
@@ -43,7 +46,7 @@ function setup(overrides = {}, preferences = new Map()) {
   };
   const context = vm.createContext({
     document: { getElementById: element, createElement: tag => node(tag), body: element('body'), addEventListener(name, fn) { documentHandlers[name] = fn; }, hasFocus: () => true, execCommand: (...args) => { commands.push(args); return true; } },
-    window: { padAPI: api, addEventListener() {}, getComputedStyle: () => ({
+    window: { padAPI: api, addEventListener(name, fn) { windowHandlers[name] = fn; }, getComputedStyle: () => ({
       padding: '15px 23px', paddingLeft: '23px', lineHeight: '26px'
     }) },
     localStorage: { getItem: key => preferences.get(key) ?? null,
@@ -64,6 +67,7 @@ function setup(overrides = {}, preferences = new Map()) {
     });
   };
   return {
+    refocus: () => windowHandlers.focus(),
     answerSheet, element, errors, commands, documentHandlers, run: code => vm.runInContext(code, context),
     edit(text) { element('editor').value = text; element('editor').handlers.input(); },
     tick: () => tick(), quit: () => requestQuit()
@@ -422,6 +426,113 @@ test('folders can be created, renamed and archived from the filter pills', async
   await h.element('folder-menu-action').handlers.click();
   assert.deepEqual(calls, [['create', 'Songs'], ['rename', 'Imported', 'Songs'],
     ['archive', 'Empty', true]]);
+});
+
+// A pad over a real temporary file. Saving follows the same rule as save_file,
+// whose own check and write are covered by the Rust tests.
+async function padOnDisk(t, content) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'phantompad-outside-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  const note = path.join(folder, 'Track.md');
+  const read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  fs.writeFileSync(note, content);
+  const h = setup({
+    openFile: async () => ({ filePath: note, content: read(note) }),
+    readNote: async file => read(file),
+    saveBeside: async (file, label, text) => {
+      const copy = file.replace('.md', ` (${label}).md`);
+      fs.writeFileSync(copy, text, { flag: 'wx' });
+      return copy;
+    },
+    saveFile: async (file, text, name, destination, expected) => {
+      const target = file ?? path.join(folder, destination);
+      if (file && read(file) !== expected) throw { conflict: true, outside: read(file) };
+      fs.writeFileSync(target, text);
+      return target;
+    }
+  });
+  await h.run('openFile()');
+  const banner = h.element('outside-change');
+  banner.hidden = true;
+  return {
+    ...h, note, banner,
+    onDisk: (name = 'Track.md') => read(path.join(folder, name)),
+    notes: () => fs.readdirSync(folder).sort(),
+    asks: () => h.element('outside-text').textContent,
+    pick: label => h.element('outside-actions').children
+      .find(button => button.textContent === label).handlers.click()
+  };
+}
+
+test('coming back to the pad loads lines added outside and keeps the cursor and scroll', async t => {
+  const pad = await padOnDisk(t, 'One\nTwo\n');
+  const editor = pad.element('editor');
+  editor.setSelectionRange(4, 7);
+  editor.scrollTop = 30;
+  fs.appendFileSync(pad.note, 'Practiced\n');
+  await pad.refocus();
+  assert.equal(editor.value, 'One\nTwo\nPracticed\n');
+  assert.deepEqual([editor.selectionStart, editor.selectionEnd, editor.scrollTop], [4, 7, 30]);
+  assert.equal(pad.banner.hidden, true);
+
+  fs.writeFileSync(pad.note, 'Title\nOne\nTwo\nPracticed\n');
+  await pad.refocus();
+  assert.equal(editor.value.slice(editor.selectionStart, editor.selectionEnd), 'Two');
+
+  pad.edit(`${editor.value}Mine\n`);
+  await pad.tick();
+  assert.equal(pad.onDisk(), 'Title\nOne\nTwo\nPracticed\nMine\n');
+});
+
+test('unsaved edits and outside changes are both kept, whatever is chosen', async t => {
+  for (const { outside, choice, open, copy } of [
+    { outside: 'One\nPracticed\n', choice: 'Add them to mine', open: 'One, edited\nPracticed\n' },
+    { outside: 'One\nPracticed\n', choice: 'Keep as two notes', open: 'One, edited',
+      copy: ['Track (other version).md', 'One\nPracticed\n'] },
+    { outside: 'Rewritten\n', choice: 'Keep mine here', open: 'One, edited',
+      copy: ['Track (other version).md', 'Rewritten\n'] },
+    { outside: 'Rewritten\n', choice: 'Use the other version', open: 'Rewritten\n',
+      copy: ['Track (my edits).md', 'One, edited'] }
+  ]) {
+    const pad = await padOnDisk(t, 'One\n');
+    pad.edit('One, edited');
+    fs.writeFileSync(pad.note, outside);
+    await pad.refocus();
+    await pad.tick();
+    await pad.documentHandlers.keydown({ key: 's', metaKey: true, preventDefault() {} });
+    assert.equal(pad.onDisk(), outside, choice);
+    assert.equal(pad.element('editor').value, 'One, edited');
+    assert.match(pad.element('status-file').textContent, /•/);
+    assert.equal(pad.banner.hidden, false);
+
+    await pad.pick(choice);
+    assert.equal(pad.onDisk(), open, choice);
+    assert.equal(pad.element('editor').value, open);
+    assert.deepEqual(pad.notes(), ['Track.md', ...copy ? [copy[0]] : []].sort());
+    if (copy) assert.equal(pad.onDisk(copy[0]), copy[1]);
+    assert.doesNotMatch(pad.element('status-file').textContent, /•/);
+    assert.deepEqual(pad.errors, []);
+  }
+});
+
+test('a note moved or deleted outside keeps its writing and can be saved again', async t => {
+  const pad = await padOnDisk(t, 'Only copy\n');
+  fs.rmSync(pad.note);
+  await pad.refocus();
+  assert.match(pad.asks(), /moved or deleted/);
+  await pad.tick();
+  assert.equal(pad.onDisk(), null);
+  // Leaving is guarded even though nothing was typed.
+  await pad.element('all-notes-btn').handlers.click();
+  assert.equal(pad.element('editor').value, 'Only copy\n');
+
+  pad.answerSheet({ name: 'Rescued' });
+  await pad.pick('Save as a new note');
+  assert.equal(pad.onDisk('Rescued.md'), 'Only copy\n');
+  assert.equal(pad.banner.hidden, true);
+  pad.edit('Only copy\nMore\n');
+  await pad.tick();
+  assert.equal(pad.onDisk('Rescued.md'), 'Only copy\nMore\n');
 });
 
 test('Music Mode is opt-in and reads and cues the same draft without rewriting it', async () => {

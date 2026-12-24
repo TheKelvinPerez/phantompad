@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Mutex,
     time::UNIX_EPOCH,
@@ -656,6 +656,107 @@ async fn open_file(
     }))
 }
 
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+enum SaveError {
+    // The note no longer holds what PhantomPad last read or wrote. `outside`
+    // is what it holds now, or nothing when the note is gone from its place.
+    Changed {
+        conflict: bool,
+        outside: Option<String>,
+    },
+    Failed(String),
+}
+
+impl SaveError {
+    fn changed(outside: Option<String>) -> Self {
+        Self::Changed {
+            conflict: true,
+            outside,
+        }
+    }
+}
+
+impl<T: ToString> From<T> for SaveError {
+    fn from(error: T) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+// Checks and writes through one open file, so nothing slips in between and a
+// note that was moved away is never recreated in its old place.
+fn write_note(path: &Path, content: &str, expected: Option<&str>) -> Result<(), SaveError> {
+    let mut file = match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(SaveError::changed(None));
+        }
+        file => file?,
+    };
+    let mut current = Vec::new();
+    file.read_to_end(&mut current)?;
+    if current == content.as_bytes() {
+        return Ok(());
+    }
+    if expected.is_some_and(|expected| current != expected.as_bytes()) {
+        return Err(SaveError::changed(Some(
+            String::from_utf8_lossy(&current).into_owned(),
+        )));
+    }
+    file.rewind()?;
+    file.write_all(content.as_bytes())?;
+    file.set_len(content.len() as u64)?;
+    Ok(())
+}
+
+fn selected_note(selected: &SelectedFile, path: &Path) -> Result<(), String> {
+    let selected = selected.0.lock().map_err(|error| error.to_string())?;
+    if selected.as_deref() != Some(path) {
+        return Err("Open this file from PhantomPad before saving to it.".into());
+    }
+    Ok(())
+}
+
+// The open note as it is on disk now, or nothing when it is no longer there.
+#[tauri::command]
+async fn read_note(
+    selected: State<'_, SelectedFile>,
+    file_path: PathBuf,
+) -> Result<Option<String>, String> {
+    selected_note(&selected, &file_path)?;
+    ensure_local(file_path.clone()).await?;
+    match fs::read_to_string(&file_path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+// Keeps a second version beside the open note, never over another file.
+#[tauri::command]
+async fn save_beside(
+    selected: State<'_, SelectedFile>,
+    file_path: PathBuf,
+    label: String,
+    content: String,
+) -> Result<PathBuf, String> {
+    selected_note(&selected, &file_path)?;
+    write_beside(&file_path, &label, &content)
+}
+
+fn write_beside(path: &Path, label: &str, content: &str) -> Result<PathBuf, String> {
+    let label = folder_name(label)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    let target = unique(path.with_file_name(format!("{stem} ({label}).{extension}")));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .map_err(|error| error.to_string())?;
+    Ok(target)
+}
+
 #[tauri::command]
 async fn save_file(
     window: WebviewWindow,
@@ -664,7 +765,8 @@ async fn save_file(
     content: String,
     suggested_name: Option<String>,
     destination: Option<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
+    expected: Option<String>,
+) -> Result<Option<PathBuf>, SaveError> {
     if let Some(relative) = destination {
         use std::path::Component;
         if !relative
@@ -701,7 +803,7 @@ async fn save_file(
         if let Err(error) = file.write_all(content.as_bytes()) {
             drop(file);
             let _ = fs::remove_file(&path);
-            return Err(error.to_string());
+            return Err(error.into());
         }
         *selected.0.lock().map_err(|error| error.to_string())? = Some(path.clone());
         return Ok(Some(path));
@@ -709,16 +811,10 @@ async fn save_file(
 
     let path = match file_path {
         Some(path) => {
-            if selected
-                .0
-                .lock()
-                .map_err(|error| error.to_string())?
-                .as_ref()
-                != Some(&path)
-            {
-                return Err("Open this file from PhantomPad before saving to it.".into());
-            }
-            path
+            selected_note(&selected, &path)?;
+            ensure_local(path.clone()).await?;
+            write_note(&path, &content, expected.as_deref())?;
+            return Ok(Some(path));
         }
         None => {
             let mut dialog = window
@@ -1034,6 +1130,8 @@ fn main() {
             choose_notes_folder,
             open_note,
             open_file,
+            read_note,
+            save_beside,
             save_file,
             confirm_unsaved,
             show_error,
@@ -1087,7 +1185,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_notes, move_folder, reachable_origin, render_markdown};
+    use super::{
+        copy_notes, move_folder, reachable_origin, render_markdown, write_beside, write_note,
+        SaveError,
+    };
 
     #[test]
     fn the_title_bar_always_stays_on_a_display() {
@@ -1155,6 +1256,39 @@ mod tests {
         assert!(!to.join("same (this Mac).md").exists());
         assert!(to.join(".archive/old.md").exists());
         assert!(!to.join(".git").exists() && !to.join("image.png").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_never_overwrites_or_recreates_a_note_changed_elsewhere() {
+        let root = std::env::temp_dir().join(format!("phantompad-save-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let note = root.join("note.md");
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+        std::fs::write(&note, "a longer first draft").unwrap();
+        write_note(&note, "mine", Some("a longer first draft")).unwrap();
+        assert_eq!(read(&note), "mine");
+
+        std::fs::write(&note, "mine and theirs").unwrap();
+        assert_eq!(
+            write_note(&note, "mine, edited", Some("mine")),
+            Err(SaveError::changed(Some("mine and theirs".into())))
+        );
+        assert_eq!(read(&note), "mine and theirs");
+        let first = write_beside(&note, "my edits", "mine, edited").unwrap();
+        let second = write_beside(&note, "my edits", "again").unwrap();
+        assert_eq!(first.file_name().unwrap(), "note (my edits).md");
+        assert_eq!(
+            (read(&first), read(&second)),
+            ("mine, edited".into(), "again".into())
+        );
+
+        std::fs::rename(&note, root.join("moved.md")).unwrap();
+        assert_eq!(
+            write_note(&note, "mine, edited", Some("mine and theirs")),
+            Err(SaveError::changed(None))
+        );
+        assert!(!note.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
