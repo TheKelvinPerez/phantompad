@@ -14,8 +14,10 @@ window.padAPI = {
   chooseNotesFolder: () => invoke('choose_notes_folder'),
   openNote: relativePath => invoke('open_note', { relativePath }),
   openFile: () => invoke('open_file'),
-  saveFile: (filePath, content, suggestedName, destination) =>
-    invoke('save_file', { filePath, content, suggestedName, destination }),
+  readNote: filePath => invoke('read_note', { filePath }),
+  saveBeside: (filePath, label, content) => invoke('save_beside', { filePath, label, content }),
+  saveFile: (filePath, content, suggestedName, destination, expected) =>
+    invoke('save_file', { filePath, content, suggestedName, destination, expected }),
   confirmUnsaved: () => invoke('confirm_unsaved'),
   showError: message => invoke('show_error', { message }),
   renderMarkdown: source => invoke('render_markdown', { source }),
