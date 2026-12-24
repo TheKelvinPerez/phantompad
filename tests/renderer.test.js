@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup(overrides = {}, preferences = new Map()) {
+function setup(overrides = {}, preferences = new Map(), clock = { awake: 0, wall: 0 }) {
   const elements = new Map();
   const node = (id = '') => ({
     value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
     hidden: id === 'preview' || id === 'editor',
-    setAttribute() {}, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
+    attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
     handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
     children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
@@ -28,7 +28,7 @@ function setup(overrides = {}, preferences = new Map()) {
   };
   const commands = [];
   const documentHandlers = {};
-  let tick;
+  const ticks = new Map();
   let requestQuit;
   const errors = [];
   const api = {
@@ -37,7 +37,8 @@ function setup(overrides = {}, preferences = new Map()) {
     createNote: async (folder, name) => ({ filePath: `/notes/${folder}/${name}.md`, content: '', outsideLibrary: false }),
     saveFile: async () => '/note.md',
     confirmUnsaved: async () => 'cancel', showError: async message => errors.push(message),
-    setZoom: async () => {},
+    setZoom: async () => {}, setQuietArea: async () => {},
+    awakeTime: async () => clock.awake, quitApp: async () => {},
     onQuitRequest: handler => requestQuit = handler,
     ...overrides
   };
@@ -49,7 +50,8 @@ function setup(overrides = {}, preferences = new Map()) {
     localStorage: { getItem: key => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, String(value)),
       removeItem: key => preferences.delete(key) },
-    setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, console
+    setInterval: (fn, ms) => { ticks.set(ms, fn); return ms; }, clearInterval: ms => ticks.delete(ms), console,
+    Date: class extends Date { static now() { return clock.wall; } }
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
   // Answers the save sheet (also the new note wizard) the way a user would.
@@ -66,7 +68,7 @@ function setup(overrides = {}, preferences = new Map()) {
   return {
     answerSheet, element, errors, commands, documentHandlers, run: code => vm.runInContext(code, context),
     edit(text) { element('editor').value = text; element('editor').handlers.input(); },
-    tick: () => tick(), quit: () => requestQuit()
+    tick: () => ticks.get(2000)(), chainTick: () => ticks.get(1000)?.(), quit: () => requestQuit()
   };
 }
 
@@ -559,4 +561,208 @@ test('Music Mode follows the same file when its path changes', async () => {
   fileId = 'volume:other-inode:created';
   await h.run('openFile()');
   assert.equal(h.element('song-mode-btn').hidden, false);
+});
+
+const MINUTE = 60 * 1000;
+
+// The small line under the time: what happened, then the step.
+const state = pad => ['chain-notice', 'chain-name'].map(pad.text).filter(Boolean).join(' · ');
+
+// Drives the chain the way a person does: buttons, passing time, and what shows.
+function songPad({ preferences = new Map(), note = {}, ...overrides } = {}) {
+  const clock = { awake: 0, wall: 1e12 };
+  const writes = [];
+  const h = setup({
+    openFile: async () => ({ filePath: '/notes/Songs/Track.md', fileId: 'track', content: 'Lyric\n', ...note }),
+    saveFile: async (path, text) => { writes.push(text); return path; },
+    ...overrides
+  }, preferences, clock);
+  const text = id => h.element(id).textContent;
+  for (const id of ['times-sheet', 'parts-sheet', 'steps-sheet']) {
+    h.element(id).showModal = () => { h.element(id).open = true; };
+    h.element(id).close = () => {};
+  }
+  return {
+    ...h, clock, preferences, writes, text,
+    open: () => h.run('openFile()'),
+    click: id => h.element(id).handlers.click(),
+    step: index => h.element('chain-steps').children[index].children[0],
+    stepNames: () => h.element('chain-steps').children.map(item => item.children[0].title),
+    lit: () => h.element('chain-steps').children
+      .findIndex(item => item.children[0].attributes['aria-current']),
+    async work(minutes) {
+      clock.awake += minutes * MINUTE;
+      clock.wall += minutes * MINUTE;
+      await h.chainTick();
+    }
+  };
+}
+
+test('a song shows its chain and counts only running time, and other notes show nothing', async () => {
+  const pad = songPad();
+  await pad.open();
+  assert.equal(pad.element('song-chain').hidden, false);
+  assert.deepEqual(pad.stepNames(),
+    ['Beat', 'Freestyle', 'Mine', 'Write', 'Record', 'Fit the beat', 'Rough mix']);
+  assert.deepEqual([pad.lit(), pad.text('chain-time'), pad.text('chain-toggle-label')], [0, '45:00', 'Start']);
+
+  await pad.click('chain-toggle');
+  await pad.work(10);
+  assert.deepEqual([pad.text('chain-time'), pad.text('chain-toggle-label')], ['35:00', 'Pause']);
+  await pad.click('chain-toggle');
+  assert.deepEqual([state(pad), pad.text('chain-toggle-label')], ['Paused · Beat', 'Resume']);
+  await pad.work(60);
+  assert.equal(pad.text('chain-time'), '35:00');
+
+  await pad.click('chain-toggle');
+  await pad.click('chain-next');
+  await pad.work(5);
+  assert.deepEqual([pad.lit(), pad.text('chain-time')], [1, '15:00']);
+  await pad.step(4).handlers.click();
+  await pad.step(0).handlers.click();
+  assert.deepEqual([pad.lit(), pad.text('chain-time'), pad.text('chain-total')], [0, '35:00', '15m of 20h']);
+
+  pad.edit('Lyric\nNew line\n');
+  await pad.tick();
+  assert.deepEqual(pad.writes, ['Lyric\nNew line\n']);
+
+  const plain = songPad({ note: { filePath: '/notes/Shopping.md' } });
+  await plain.open();
+  assert.equal(plain.element('song-chain').hidden, true);
+  assert.equal(plain.element('steps-btn').hidden, true);
+});
+
+test('sleep is not counted and leaves the timer paused, and a late tick is counted in full', async () => {
+  const pad = songPad();
+  await pad.open();
+  await pad.click('chain-toggle');
+  await pad.work(20);
+  assert.equal(pad.text('chain-time'), '25:00');
+  pad.clock.awake += 2 * MINUTE;
+  pad.clock.wall += 9 * 60 * MINUTE;
+  await pad.chainTick();
+  assert.deepEqual([pad.text('chain-time'), state(pad)], ['23:00', 'Paused · Beat']);
+});
+
+test('when time ends the chain offers more time, and at 20 hours it offers to finish', async () => {
+  const pad = songPad({ note: { content: '## Hook\nKeep me\n## Verse 1\nLeave me\n' } });
+  await pad.open();
+  await pad.click('chain-toggle');
+  await pad.work(47);
+  assert.deepEqual([pad.text('chain-time'), state(pad)], ['+2:00', 'Time’s up · Beat']);
+  assert.deepEqual([pad.text('chain-more'), pad.text('chain-next')], ['10 more minutes', 'Next step']);
+  await pad.click('chain-more');
+  assert.equal(pad.text('chain-time'), '10:00');
+  assert.equal(pad.element('chain-more').hidden, true);
+
+  await pad.work(20 * 60);
+  assert.equal(state(pad), '20 hours reached · Beat');
+  assert.deepEqual([pad.text('chain-more'), pad.text('chain-next')], ['Save best parts', 'Finish song']);
+  await pad.click('chain-more');
+  const [hook] = pad.element('parts-list').children;
+  hook.children[1].checked = true;
+  pad.element('parts-sheet').returnValue = 'parts';
+  await pad.element('parts-sheet').handlers.close();
+  assert.deepEqual(pad.writes, ['# Track best parts\n\n## Hook\nKeep me\n']);
+  assert.deepEqual(pad.errors, []);
+  await pad.open();
+  assert.equal(state(pad), 'Finished');
+});
+
+test('the step and times survive quitting, renaming and moving, and leaving a song pauses it', async () => {
+  const preferences = new Map();
+  const first = songPad({ preferences });
+  await first.open();
+  await first.click('chain-toggle');
+  await first.click('chain-next');
+  await first.work(5);
+  first.clock.awake += MINUTE;
+  first.clock.wall += MINUTE;
+  await first.quit();
+
+  let relocated;
+  const second = songPad({
+    preferences,
+    listNotes: async () => ({ folder: '/notes', notes: [{ path: 'Songs/Track.md', excerpt: '', modified: null }] }),
+    renameNote: async () => relocated,
+    openFile: async () => ({ filePath: '/notes/Songs/Better.md', fileId: 'replaced', content: '' })
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  relocated = { previousPath: '/notes/Songs/Track.md', filePath: '/notes/Songs/Better.md', fileId: 'track' };
+  const row = second.element('note-list').children[1].children[0];
+  row.handlers.contextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+  const sheet = second.element('rename-sheet');
+  second.element('rename-input').select = () => {};
+  sheet.showModal = () => { sheet.returnValue = 'rename'; };
+  second.click('note-menu-rename');
+  await sheet.handlers.close();
+  await second.open();
+  assert.deepEqual([second.lit(), second.text('chain-time'), state(second)],
+    [1, '14:00', 'Paused · Freestyle']);
+
+  await second.click('chain-toggle');
+  await second.work(1);
+  await second.click('all-notes-btn');
+  await second.work(30);
+  await second.open();
+  assert.deepEqual([second.text('chain-time'), second.text('chain-toggle-label')], ['13:00', 'Resume']);
+});
+
+test('three finished songs name the slowest step and retime it for new songs only', async () => {
+  const preferences = new Map();
+  let id = 0;
+  const pad = songPad({ preferences, openFile: async () =>
+    ({ filePath: `/notes/Songs/${id}.md`, fileId: `song-${id}`, content: '' }) });
+  await pad.open();
+  await pad.click('chain-toggle');
+  for (id = 1; id <= 3; id++) {
+    await pad.open();
+    await pad.step(3).handlers.click();
+    await pad.click('chain-toggle');
+    await pad.work(62);
+    await pad.step(6).handlers.click();
+    await pad.work(10);
+    await pad.click('chain-next');
+    assert.equal(pad.element('times-sheet').open, true);
+    assert.equal(pad.element('slowest-step').hidden, id < 3);
+  }
+  assert.equal(pad.element('times-list').children[3].children[1].textContent, '1h 2m of 45m');
+  assert.match(pad.text('slowest-text'), /^Write is your slowest step/);
+  pad.element('slowest-btn').onclick();
+  id = 4;
+  await pad.open();
+  await pad.step(3).handlers.click();
+  assert.equal(pad.text('chain-time'), '65:00');
+  id = 0;
+  await pad.open();
+  await pad.step(3).handlers.click();
+  assert.equal(pad.text('chain-time'), '45:00');
+});
+
+test('steps can be renamed, added, removed, reordered and retimed, and started songs keep theirs', async () => {
+  let id = 'started';
+  const pad = songPad({ openFile: async () =>
+    ({ filePath: `/notes/Songs/${id}.md`, fileId: id, content: '' }) });
+  await pad.open();
+  await pad.click('chain-toggle');
+  const original = pad.stepNames();
+  id = 'new';
+  await pad.open();
+  pad.click('steps-btn');
+  // Each row holds: up, down, name, minutes, "min", remove.
+  const row = index => pad.element('steps-list').children[index].children;
+  const type = (field, value) => { field.value = value; field.handlers.input(); };
+  row(6)[5].handlers.click();
+  row(1)[0].handlers.click();
+  type(row(0)[2], 'Hum');
+  type(row(0)[3], '15');
+  pad.click('add-step-btn');
+  type(row(6)[2], ' Master ');
+  pad.element('steps-form').handlers.submit();
+  assert.deepEqual(pad.stepNames(),
+    ['Hum', 'Beat', 'Mine', 'Write', 'Record', 'Fit the beat', 'Master']);
+  assert.equal(pad.text('chain-time'), '15:00');
+  id = 'started';
+  await pad.open();
+  assert.deepEqual(pad.stepNames(), original);
 });

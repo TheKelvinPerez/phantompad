@@ -2,8 +2,8 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::UNIX_EPOCH,
+    sync::{LazyLock, Mutex},
+    time::{Instant, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{
@@ -818,6 +818,28 @@ fn minimize_window(window: WebviewWindow) -> tauri::Result<()> {
     window.minimize()
 }
 
+static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+// Milliseconds this Mac has been awake since the first call. Instant uses
+// CLOCK_UPTIME_RAW on macOS, which stands still during sleep.
+#[tauri::command]
+fn awake_time() -> u64 {
+    STARTED.elapsed().as_millis() as u64
+}
+
+// The band of the pad, from its top edge, where the song chain sits.
+static QUIET_AREA: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+#[tauri::command]
+fn set_quiet_area(top: f64, bottom: f64) {
+    *QUIET_AREA.lock().unwrap() = (top, bottom);
+}
+
+#[tauri::command]
+fn focus_pad(app: AppHandle) {
+    show_pad(&app, true);
+}
+
 #[tauri::command]
 fn exit_app(app: AppHandle) {
     app.exit(0);
@@ -830,6 +852,45 @@ tauri_nspanel::tauri_panel! {
             can_become_key_window: true,
             can_become_main_window: false
         }
+    })
+}
+
+// WebKit always asks a panel for the keyboard. Leave it with the app in use,
+// such as Ableton, when the click lands on the song chain.
+#[cfg(target_os = "macos")]
+fn keep_keyboard_on_chain_clicks(window: &WebviewWindow) -> tauri::Result<()> {
+    use objc2::{
+        ffi::class_addMethod,
+        runtime::{AnyObject, Bool, Imp, Sel},
+        sel, MainThreadMarker,
+    };
+    use objc2_app_kit::{NSApplication, NSView};
+
+    extern "C-unwind" fn needs_panel_to_become_key(view: &NSView, _: Sel) -> Bool {
+        let main_thread = MainThreadMarker::new().unwrap();
+        let Some(event) = NSApplication::sharedApplication(main_thread).currentEvent() else {
+            return Bool::YES;
+        };
+        let point = view.convertPoint_fromView(event.locationInWindow(), None);
+        let from_top = if view.isFlipped() {
+            point.y
+        } else {
+            view.bounds().size.height - point.y
+        };
+        let (top, bottom) = *QUIET_AREA.lock().unwrap();
+        Bool::new(from_top < top || from_top >= bottom)
+    }
+
+    window.with_webview(|webview| unsafe {
+        let class = (*webview.inner().cast::<AnyObject>()).class();
+        class_addMethod(
+            (class as *const objc2::runtime::AnyClass).cast_mut(),
+            sel!(needsPanelToBecomeKey),
+            std::mem::transmute::<extern "C-unwind" fn(&'static NSView, Sel) -> Bool, Imp>(
+                needs_panel_to_become_key,
+            ),
+            c"B@:".as_ptr(),
+        );
     })
 }
 
@@ -936,6 +997,7 @@ fn build_pad(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::{NSAccessibility, NSAccessibilityUnknownSubrole};
+        use tauri::utils::config::BackgroundThrottlingPolicy;
         use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask};
 
         let panel = PanelBuilder::<_, PhantomPanel>::new(app, PAD)
@@ -943,6 +1005,7 @@ fn build_pad(app: &AppHandle) -> tauri::Result<()> {
             .size(tauri::Size::Logical(tauri::LogicalSize::new(420.0, 720.0)))
             .level(PanelLevel::ScreenSaver)
             .hides_on_deactivate(false)
+            .becomes_key_only_if_needed(true)
             .transparent(true)
             .has_shadow(false)
             .collection_behavior(
@@ -961,6 +1024,10 @@ fn build_pad(app: &AppHandle) -> tauri::Result<()> {
                     .decorations(false)
                     .min_inner_size(280.0, 240.0)
                     .skip_taskbar(true)
+                    // One click on the song chain is enough from another app.
+                    .accept_first_mouse(true)
+                    // Keep the song timer counting while the pad is hidden.
+                    .background_throttling(BackgroundThrottlingPolicy::Throttle)
             })
             .build()?;
 
@@ -970,6 +1037,9 @@ fn build_pad(app: &AppHandle) -> tauri::Result<()> {
                 .as_panel()
                 .setAccessibilitySubrole(Some(NSAccessibilityUnknownSubrole));
             panel.as_panel().setAccessibilityCloseButton(None);
+        }
+        if let Some(window) = app.get_webview_window(PAD) {
+            keep_keyboard_on_chain_clicks(&window)?;
         }
     }
 
@@ -1042,6 +1112,9 @@ fn main() {
             hide_window,
             minimize_window,
             set_zoom,
+            awake_time,
+            set_quiet_area,
+            focus_pad,
             exit_app
         ])
         .on_window_event(|window, event| match event {
