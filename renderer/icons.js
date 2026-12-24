@@ -7,6 +7,8 @@
     'ellipsis': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+    'play': '<path fill="currentColor" d="M7 4v16l13-8z"/>',
+    'pause': '<path stroke-width="4" d="M8 5v14"/><path stroke-width="4" d="M16 5v14"/>',
     'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
     'command': '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
     'option': '<path d="M3 3h6l6 18h6"/><path d="M14 3h7"/>',

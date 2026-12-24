@@ -36,6 +36,7 @@ const noteList = document.getElementById('note-list');
 const search = document.getElementById('note-search');
 const folderFilters = document.getElementById('folder-filters');
 let libraryNotes = [];
+let libraryFolder = '';
 let libraryView = 'notes';
 let activeFolder = '';
 let visibleNotes = [];
@@ -58,6 +59,7 @@ const songSections = document.getElementById('song-sections');
 const songLyrics = document.getElementById('song-lyrics');
 const cueActions = document.getElementById('cue-actions');
 const cueBack = document.getElementById('cue-back');
+const stepsBtn = document.getElementById('steps-btn');
 const cueNext = document.getElementById('cue-next');
 const lyricCommands = document.getElementById('lyric-commands');
 const lyricLabels = [
@@ -298,6 +300,7 @@ function updateStatus() {
   } else {
     statusFile.textContent = currentFilePath ? '● Saved' : 'New note';
   }
+  statusBar.classList.toggle('unsaved', hasUnsavedChanges);
   const text = editor.value;
   if (isPreview) void refreshPreview();
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -377,7 +380,7 @@ function syncMusicControls() {
   musicToggle.textContent = musicEnabled ? 'Disable Music Mode' : 'Enable Music Mode';
   musicToggle.setAttribute('aria-pressed', String(musicEnabled));
   previewModeBtn.hidden = musicEnabled;
-  songModeBtn.hidden = cueModeBtn.hidden = !musicEnabled;
+  songModeBtn.hidden = cueModeBtn.hidden = stepsBtn.hidden = !musicEnabled;
   songModeBtn.setAttribute('aria-pressed', String(musicView === 'sheet'));
   cueModeBtn.setAttribute('aria-pressed', String(musicView === 'cue'));
   musicReader.hidden = !musicView;
@@ -510,8 +513,9 @@ function openMusicView(view) {
   if (view === 'sheet') songLyrics.focus();
 }
 
-musicToggle.addEventListener('click', () => {
+musicToggle.addEventListener('click', async () => {
   if (!library.hidden) return;
+  if (songTiming) await pauseSong();
   musicEnabled = !musicEnabled;
   if (currentFilePath) {
     const key = currentFileId ? `music-mode-id:${currentFileId}` : `music-mode:${currentFilePath}`;
@@ -520,6 +524,7 @@ musicToggle.addEventListener('click', () => {
   if (isPreview || musicView) editModeBtn.click();
   lyricCommands.hidden = true;
   syncMusicControls();
+  loadSong();
   dropdownMenu.classList.remove('show');
   menuBtn.setAttribute('aria-expanded', 'false');
   editor.focus();
@@ -644,6 +649,402 @@ preview.addEventListener('click', async event => {
 });
 
 // ---------------------------------------------------------------------------
+// Song chain
+// ---------------------------------------------------------------------------
+
+const MINUTE = 60 * 1000;
+const SONG_LIMIT = 20 * 60 * MINUTE;
+const chain = document.getElementById('song-chain');
+const chainToggle = document.getElementById('chain-toggle');
+const chainSteps = document.getElementById('chain-steps');
+const chainMore = document.getElementById('chain-more');
+const chainNext = document.getElementById('chain-next');
+const timesSheet = document.getElementById('times-sheet');
+const partsSheet = document.getElementById('parts-sheet');
+const stepsSheet = document.getElementById('steps-sheet');
+
+// Times live here, never in the note. Times in a song are in milliseconds.
+let songs = JSON.parse(localStorage.getItem('song-chains')) ?? [];
+let recipe = JSON.parse(localStorage.getItem('song-steps')) ?? [
+  { id: 'beat', name: 'Beat', minutes: 45 },
+  { id: 'freestyle', name: 'Freestyle', minutes: 20 },
+  { id: 'mine', name: 'Mine', minutes: 20 },
+  { id: 'write', name: 'Write', minutes: 45 },
+  { id: 'record', name: 'Record', minutes: 45 },
+  { id: 'fit', name: 'Fit the beat', minutes: 30 },
+  { id: 'mix', name: 'Rough mix', minutes: 20 }
+];
+let song = null;
+// Only the open song can run, and a running timer is never written to disk, so
+// one song runs at a time and every launch starts paused.
+let songTiming = false;
+let songInterval = null;
+let lastAwake = 0;
+let lastWall = 0;
+
+const saveSongs = () => localStorage.setItem('song-chains', JSON.stringify(songs));
+const songTotal = () => song.steps.reduce((total, step) => total + step.spent, 0);
+
+function duration(ms) {
+  const minutes = Math.floor(ms / MINUTE);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function loadSong() {
+  song = !musicEnabled || !currentFilePath ? null
+    : songs.find(({ fileId }) => fileId && fileId === currentFileId)
+      ?? songs.find(({ path }) => path === currentFilePath)
+      ?? { current: 0, steps: recipe.map(step => ({ ...step, spent: 0, extra: 0 })) };
+  if (song) {
+    song.path = currentFilePath;
+    song.fileId = currentFileId ?? song.fileId;
+  }
+  drawChain();
+}
+
+function noteRelocated(moved) {
+  migrateRelocatedMusicPreference(moved);
+  const { previousPath, filePath, fileId } = moved;
+  const record = songs.find(entry => fileId && entry.fileId === fileId)
+    ?? songs.find(({ path }) => path === previousPath);
+  if (!record) return;
+  Object.assign(record, { path: filePath, fileId: fileId ?? record.fileId });
+  saveSongs();
+}
+
+// The path finds a song again when iCloud or another app replaces its file.
+// A null target forgets the path, so a new note there never inherits times.
+function relocateSongs(from, to) {
+  for (const record of songs) {
+    if (record.path !== from && !record.path?.startsWith(`${from}/`)) continue;
+    record.path = to === null ? null : to + record.path.slice(from.length);
+  }
+  saveSongs();
+}
+
+async function createNote(folder, name) {
+  const note = await window.padAPI.createNote(folder, name);
+  if (note) relocateSongs(note.filePath, null);
+  return note;
+}
+
+// The awake clock stands still while the Mac sleeps. Slow or missed ticks only
+// delay the display. A sleep pauses the timer, so waking up never counts.
+async function countSongTime() {
+  if (!songTiming) return;
+  const counted = song;
+  const awake = await window.padAPI.awakeTime();
+  if (!songTiming || song !== counted) return;
+  const wall = Date.now();
+  const elapsed = awake - lastAwake;
+  const slept = wall - lastWall - elapsed > MINUTE;
+  lastAwake = awake;
+  lastWall = wall;
+  song.steps[song.current].spent += elapsed;
+  saveSongs();
+  if (slept) stopSong();
+  updateChain();
+}
+
+function stopSong() {
+  songTiming = false;
+  clearInterval(songInterval);
+}
+
+async function startSong() {
+  const started = song;
+  const awake = await window.padAPI.awakeTime();
+  if (song !== started || songTiming) return;
+  if (!songs.includes(song)) songs.push(song);
+  lastAwake = awake;
+  lastWall = Date.now();
+  songTiming = true;
+  songInterval = setInterval(countSongTime, 1000);
+  saveSongs();
+  updateChain();
+}
+
+async function pauseSong() {
+  await countSongTime();
+  stopSong();
+  updateChain();
+}
+
+async function goToStep(index) {
+  await countSongTime();
+  song.current = index;
+  if (!songs.includes(song)) songs.push(song);
+  saveSongs();
+  drawChain();
+}
+
+async function finishSong() {
+  await pauseSong();
+  song.finished = Date.now();
+  if (!songs.includes(song)) songs.push(song);
+  saveSongs();
+  drawChain();
+}
+
+function drawChain() {
+  chain.hidden = !song;
+  chainSteps.replaceChildren();
+  if (song) {
+    for (const [index, step] of song.steps.entries()) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      const name = document.createElement('span');
+      name.textContent = step.name;
+      button.type = 'button';
+      button.title = step.name;
+      button.disabled = Boolean(song.finished);
+      button.setAttribute('aria-label', step.name);
+      if (index === song.current && !song.finished) button.setAttribute('aria-current', 'step');
+      if (step.spent && (index !== song.current || song.finished)) button.classList.add('worked');
+      button.append(name);
+      button.addEventListener('click', () => goToStep(index));
+      item.append(button);
+      chainSteps.append(item);
+    }
+    updateChain();
+  }
+  fitChain();
+}
+
+// Step names give way to plain dots when they do not fit the pad.
+function fitChain() {
+  chain.classList.remove('compact');
+  if (chainSteps.scrollWidth > chainSteps.clientWidth) chain.classList.add('compact');
+  // Clicks in this band work without taking the keyboard from Ableton.
+  const { top, bottom } = chain.getBoundingClientRect();
+  void window.padAPI.setQuietArea(top * zoom / 100, bottom * zoom / 100);
+}
+
+function updateChain() {
+  if (!song) return;
+  const step = song.steps[song.current];
+  const total = songTotal();
+  const left = step.minutes * MINUTE + step.extra - step.spent;
+  const seconds = left > 0 ? Math.ceil(left / 1000) : Math.floor(-left / 1000);
+  const state = song.finished ? 'finished' : total >= SONG_LIMIT ? 'limit'
+    : left <= 0 ? 'over' : 'working';
+  const last = song.current === song.steps.length - 1;
+  chain.setAttribute('data-state', state);
+  chain.setAttribute('data-timer', songTiming ? 'running' : total ? 'paused' : 'new');
+  chainToggle.hidden = state === 'finished';
+  document.getElementById('chain-toggle-label').textContent = songTiming ? 'Pause'
+    : total ? 'Resume' : 'Start';
+  chainToggle.title = document.getElementById('chain-toggle-label').textContent;
+  document.getElementById('chain-time').textContent = state === 'finished' ? duration(total)
+    : `${left > 0 ? '' : '+'}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const notice = state === 'finished' ? 'Finished' : state === 'limit' ? '20 hours reached' : !songTiming && total ? 'Paused'
+    : state === 'over' ? 'Time’s up' : '';
+  document.getElementById('chain-notice').textContent = notice;
+  document.getElementById('chain-name').textContent = state === 'finished' ? '' : step.name;
+  document.getElementById('chain-total').textContent = state === 'finished' ? ''
+    : `${duration(total)}${state === 'over' ? '' : ' of 20h'}`;
+  chainMore.hidden = !['over', 'limit'].includes(state);
+  const [next, shortNext] = state === 'finished' ? ['See times', 'Times']
+    : state === 'limit' || last ? ['Finish song', 'Finish'] : ['Next step', 'Next'];
+  chainMore.textContent = state === 'limit' ? 'Save best parts' : '10 more minutes';
+  chainMore.setAttribute('data-short', state === 'limit' ? 'Best parts' : '10 more');
+  chainNext.textContent = next;
+  chainNext.setAttribute('data-short', shortNext);
+}
+
+chainToggle.addEventListener('click', () => (songTiming ? pauseSong() : startSong()));
+chainNext.addEventListener('click', async () => {
+  if (!song.finished) {
+    if (chainNext.textContent !== 'Finish song') return goToStep(song.current + 1);
+    await finishSong();
+  }
+  showTimes();
+});
+chainMore.addEventListener('click', async () => {
+  if (songTotal() >= SONG_LIMIT) return showParts();
+  await countSongTime();
+  const step = song.steps[song.current];
+  step.extra = step.spent - step.minutes * MINUTE + 10 * MINUTE;
+  saveSongs();
+  updateChain();
+});
+// Keep the caret in the lyrics when a chain button is pressed.
+chain.addEventListener('mousedown', event => event.preventDefault());
+window.addEventListener('resize', fitChain);
+document.addEventListener('visibilitychange', countSongTime);
+
+function showTimes() {
+  const planned = song.steps.reduce((total, step) => total + step.minutes * MINUTE, 0);
+  document.getElementById('times-total').textContent =
+    `${duration(songTotal())} of work. The plan was ${duration(planned)}.`;
+  const longest = Math.max(...song.steps.map(step => Math.max(step.spent, step.minutes * MINUTE)));
+  const list = document.getElementById('times-list');
+  list.replaceChildren();
+  for (const step of song.steps) {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    const times = document.createElement('span');
+    const bar = document.createElement('div');
+    const plan = document.createElement('i');
+    const real = document.createElement('i');
+    name.textContent = step.name;
+    times.textContent = `${duration(step.spent)} of ${duration(step.minutes * MINUTE)}`;
+    plan.className = 'plan';
+    real.className = step.spent > step.minutes * MINUTE ? 'real over' : 'real';
+    plan.style.width = `${step.minutes * MINUTE / longest * 100}%`;
+    real.style.width = `${step.spent / longest * 100}%`;
+    bar.append(plan, real);
+    row.append(name, times, bar);
+    list.append(row);
+  }
+  showSlowestStep();
+  timesSheet.showModal();
+  timesSheet.focus();
+}
+
+function showSlowestStep() {
+  const box = document.getElementById('slowest-step');
+  const button = document.getElementById('slowest-btn');
+  const finished = songs.filter(entry => entry.finished);
+  box.hidden = finished.length < 3;
+  if (box.hidden) return;
+  // Slowest means furthest past its planned time, on average.
+  const [slowest] = recipe.map(step => {
+    const times = finished.flatMap(({ steps }) => steps)
+      .filter(({ id, spent }) => id === step.id && spent).map(({ spent }) => spent / MINUTE);
+    const average = times.reduce((sum, time) => sum + time, 0) / (times.length || 1);
+    return { step, average, over: average - step.minutes };
+  }).sort((a, b) => b.over - a.over);
+  const { step, average } = slowest;
+  const minutes = Math.ceil(average / 5) * 5;
+  button.hidden = slowest.over <= 0;
+  document.getElementById('slowest-text').textContent = button.hidden
+    ? 'Every step fits its planned time.'
+    : `${step.name} is your slowest step. It takes ${duration(average * MINUTE)} on average and is planned for ${duration(step.minutes * MINUTE)}.`;
+  button.textContent = `Plan ${duration(minutes * MINUTE)} for ${step.name}`;
+  button.onclick = () => {
+    saveRecipe(recipe.map(entry => (entry === step ? { ...step, minutes } : entry)));
+    button.hidden = true;
+    document.getElementById('slowest-text').textContent =
+      `Done. New songs give ${step.name} ${duration(minutes * MINUTE)}.`;
+  };
+}
+
+document.getElementById('reopen-song-btn').addEventListener('click', () => {
+  delete song.finished;
+  saveSongs();
+  timesSheet.close();
+  drawChain();
+});
+
+function showParts() {
+  const list = document.getElementById('parts-list');
+  const parts = readLyricSections().filter(({ lines }) => lines.join('').trim());
+  const boxes = parts.map(({ name, lines }) => {
+    const row = document.createElement('label');
+    const text = document.createElement('span');
+    const title = document.createElement('strong');
+    const line = document.createElement('small');
+    const box = document.createElement('input');
+    title.textContent = name;
+    line.textContent = lines.find(entry => entry.trim());
+    box.type = 'checkbox';
+    box.checked = false;
+    box.className = 'switch';
+    row.className = 'sheet-row';
+    text.append(title, line);
+    row.append(text, box);
+    return { row, box };
+  });
+  list.replaceChildren();
+  list.append(...boxes.map(({ row }) => row));
+  partsSheet.returnValue = '';
+  partsSheet.addEventListener('close', async () => {
+    if (partsSheet.returnValue !== 'parts') return;
+    const chosen = parts.filter((_, index) => boxes[index].box.checked);
+    if (hasUnsavedChanges && !await saveFile()) return;
+    const name = `${fileName(currentFilePath).replace(/\.(md|markdown|txt)$/i, '')} best parts`;
+    const content = [`# ${name}`, ...chosen.map(part =>
+      `## ${part.name}\n${part.lines.join('\n').trim()}`)].join('\n\n') + '\n';
+    let created = false;
+    await openFile(async () => {
+      const note = await createNote('Best parts', name);
+      await finishSong();
+      created = true;
+      return { ...note, content };
+    });
+    if (!created) return;
+    hasUnsavedChanges = true;
+    await saveFile();
+  }, { once: true });
+  partsSheet.showModal();
+  partsSheet.focus();
+}
+
+function saveRecipe(next) {
+  recipe = next;
+  localStorage.setItem('song-steps', JSON.stringify(recipe));
+  if (song && !songs.includes(song)) loadSong();
+}
+
+let draftSteps = [];
+function drawDraftSteps() {
+  const list = document.getElementById('steps-list');
+  list.replaceChildren();
+  for (const [index, step] of draftSteps.entries()) {
+    const row = document.createElement('li');
+    const name = document.createElement('input');
+    const minutes = document.createElement('input');
+    const unit = document.createElement('span');
+    Object.assign(name, { value: step.name, required: true, pattern: '.*\\S.*', maxLength: 24, className: 'name-field' });
+    Object.assign(minutes, {
+      type: 'number', value: step.minutes, required: true, min: 1, max: 600, className: 'name-field'
+    });
+    name.setAttribute('aria-label', `Step ${index + 1} name`);
+    minutes.setAttribute('aria-label', `Step ${index + 1} minutes`);
+    unit.textContent = 'min';
+    name.addEventListener('input', () => { step.name = name.value; });
+    minutes.addEventListener('input', () => { step.minutes = Number(minutes.value); });
+    const change = (label, text, disabled, edit) => {
+      const button = document.createElement('button');
+      Object.assign(button, { type: 'button', textContent: text, title: label, disabled });
+      button.setAttribute('aria-label', `${label} ${step.name}`);
+      button.addEventListener('click', () => {
+        edit();
+        drawDraftSteps();
+      });
+      return button;
+    };
+    const move = by => () => draftSteps.splice(index + by, 0, ...draftSteps.splice(index, 1));
+    row.append(
+      change('Move up', '↑', index === 0, move(-1)),
+      change('Move down', '↓', index === draftSteps.length - 1, move(1)),
+      name, minutes, unit,
+      change('Remove', '×', draftSteps.length === 1, () => draftSteps.splice(index, 1))
+    );
+    list.append(row);
+  }
+}
+
+stepsBtn.addEventListener('click', () => {
+  dropdownMenu.classList.remove('show');
+  menuBtn.setAttribute('aria-expanded', 'false');
+  draftSteps = recipe.map(step => ({ ...step }));
+  drawDraftSteps();
+  stepsSheet.showModal();
+  stepsSheet.focus();
+});
+document.getElementById('add-step-btn').addEventListener('click', () => {
+  draftSteps.push({ id: `step-${Date.now()}`, name: '', minutes: 20 });
+  drawDraftSteps();
+  document.getElementById('steps-list').lastElementChild?.querySelector('input').focus();
+});
+document.getElementById('cancel-steps-btn').addEventListener('click', () => stepsSheet.close());
+document.getElementById('steps-form').addEventListener('submit', () => {
+  saveRecipe(draftSteps.map(step => ({ ...step, name: step.name.trim() })));
+});
+
+// ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
 
@@ -760,6 +1161,7 @@ async function refreshLibrary() {
   try {
     const { folder, notes, folders: onDisk = [] } = await window.padAPI.listNotes(libraryView === 'archive');
     if (load !== libraryLoad) return;
+    libraryFolder = folder;
     folderBtn.title = `Notes folder: ${folder}`;
     libraryNotes = notes;
     const folders = new Map([['', notes.length]]);
@@ -854,6 +1256,7 @@ function showLibrary(show) {
     lyricCommands.hidden = true;
   }
   syncMusicControls();
+  loadSong();
   editor.hidden = show || isPreview || Boolean(musicView);
   preview.hidden = show || !isPreview;
   if (!show) (isPreview ? preview : editor).focus();
@@ -866,6 +1269,7 @@ async function openFile(pickFile = window.padAPI.openFile) {
     if (!await confirmReplace()) return;
     const result = await pickFile();
     if (result) {
+      if (songTiming) await pauseSong();
       if (musicView) editModeBtn.click();
       currentFileId = result.fileId ?? null;
       musicEnabled = musicPreference(result.filePath, currentFileId);
@@ -965,8 +1369,12 @@ function saveFile(copy = false) {
         musicEnabled = musicPreference(filePath);
         if (musicEnabled && isPreview) editModeBtn.click();
         syncMusicControls();
+        // Copy to Notes keeps the song and its times with the copy being edited.
+        if (song) Object.assign(song, { path: filePath, fileId: null });
+        loadSong();
       }
       if (options.destination) externalNote.hidden = true;
+      fitChain();
       hasUnsavedChanges = editor.value !== content;
       startAutoSave();
       updateStatus();
@@ -986,7 +1394,7 @@ async function newFile() {
   if (changingFile) return;
   const details = await firstSaveDestination('', true);
   if (!details) return;
-  await openFile(() => window.padAPI.createNote(details.folder, details.name));
+  await openFile(() => createNote(details.folder, details.name));
   if (currentFilePath && isPreview) editModeBtn.click();
 }
 
@@ -1014,6 +1422,7 @@ allNotesBtn.addEventListener('click', async () => {
   changingFile = true;
   try {
     if (!await confirmReplace()) return;
+    if (songTiming) await pauseSong();
     editor.value = '';
     currentFilePath = null;
     currentFileId = null;
@@ -1102,13 +1511,21 @@ document.getElementById('folder-menu-rename').addEventListener('click', async ()
     title: 'Rename folder', submit: 'Rename', value: old,
     hint: 'If a folder with this name already exists, the notes are combined into it.'
   });
-  if (name && name !== old) await folderTask(() => window.padAPI.renameFolder(old, name));
+  if (!name || name === old) return;
+  await folderTask(async () => {
+    await window.padAPI.renameFolder(old, name);
+    relocateSongs(`${libraryFolder}/${old}`, `${libraryFolder}/${name}`);
+  });
 });
 
 folderMenuAction.addEventListener('click', () => {
   const name = menuFolder;
   closeLibraryMenus();
-  return folderTask(() => window.padAPI.setFolderArchived(name, libraryView === 'notes'));
+  const archiving = libraryView === 'notes';
+  return folderTask(async () => {
+    await window.padAPI.setFolderArchived(name, archiving);
+    if (archiving) relocateSongs(`${libraryFolder}/${name}`, null);
+  });
 });
 
 // The browser's own right-click menu (Reload and friends) has no place in the
@@ -1131,7 +1548,10 @@ document.addEventListener('mousemove', event => {
   window.padAPI.startDragging();
 });
 // A native drag swallows the mouse up, so any new press starts clean.
-document.addEventListener('mousedown', () => { dragged = false; });
+document.addEventListener('mousedown', event => {
+  dragged = false;
+  if (!isWindowFocused && !chain.contains(event.target)) void window.padAPI.focusPad();
+});
 document.addEventListener('mouseup', () => { dragStart = null; });
 document.addEventListener('click', event => {
   if (!dragged) return;
@@ -1178,7 +1598,7 @@ noteMenuRename.addEventListener('click', () => {
     if (renameSheet.returnValue !== 'rename') return;
     try {
       const moved = await window.padAPI.renameNote(note.path, renameInput.value);
-      if (moved) migrateRelocatedMusicPreference(moved);
+      if (moved) noteRelocated(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not rename the note: ${error.message ?? error}`);
@@ -1227,7 +1647,7 @@ noteMenuMove.addEventListener('click', () => {
     const folder = moveFolder.value === NEW_FOLDER ? newFolderInput.value.trim() : moveFolder.value;
     try {
       const moved = await window.padAPI.moveNote(note.path, folder);
-      if (moved) migrateRelocatedMusicPreference(moved);
+      if (moved) noteRelocated(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
@@ -1239,9 +1659,11 @@ noteMenuMove.addEventListener('click', () => {
 
 noteMenuAction.addEventListener('click', async () => {
   const note = menuNote;
+  const archiving = libraryView === 'notes';
   closeLibraryMenus();
   try {
-    await window.padAPI.setArchived(note.path, libraryView === 'notes');
+    await window.padAPI.setArchived(note.path, archiving);
+    if (archiving) relocateSongs(`${libraryFolder}/${note.path}`, null);
     await refreshLibrary();
   } catch (error) {
     await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
@@ -1301,7 +1723,9 @@ icloudToggle.addEventListener('change', async () => {
     await window.padAPI.setIcloud(icloudToggle.checked);
     activeFolder = '';
     search.value = '';
+    const previousFolder = libraryFolder;
     await refreshLibrary();
+    if (previousFolder) relocateSongs(previousFolder, libraryFolder);
   } catch (error) {
     await window.padAPI.showError(`Could not change iCloud backup: ${error.message ?? error}`);
   }
@@ -1358,7 +1782,8 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet', 'folder-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet', 'folder-sheet',
+  'times-sheet', 'parts-sheet', 'steps-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {
@@ -1522,7 +1947,9 @@ async function requestQuit() {
   if (changingFile) return;
   changingFile = true;
   try {
-    if (await confirmReplace(true)) await window.padAPI.quitApp();
+    if (!await confirmReplace(true)) return;
+    if (songTiming) await pauseSong();
+    await window.padAPI.quitApp();
   } finally {
     changingFile = false;
   }
