@@ -28,6 +28,7 @@ floats over Ableton, so the chain is always in sight.
 
 **C1.** As a user, I want to see my song as a chain, so that I know what is next
 - Accept: a song note shows all seven steps with the current one lit and its time left (evidence: screenshot)
+- Accept: the chain is off until I choose Show song steps for a song, and Hide song steps pauses the timer and keeps its times (evidence: test)
 - Accept: other notes look exactly as they do today (evidence: test)
 
 **C2.** As a user, I want a timer I can always see, start and pause, so that it never interrupts the music
