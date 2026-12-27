@@ -386,6 +386,7 @@ function syncMusicControls() {
   cueModeBtn.setAttribute('aria-pressed', String(musicView === 'cue'));
   musicReader.hidden = !musicView;
   editor.classList[musicEnabled ? 'add' : 'remove']('lyric-editor');
+  syncSongHeader();
 }
 
 function readLyricSections() {
@@ -663,6 +664,184 @@ const chainNext = document.getElementById('chain-next');
 const timesSheet = document.getElementById('times-sheet');
 const partsSheet = document.getElementById('parts-sheet');
 const stepsSheet = document.getElementById('steps-sheet');
+const songToolbar = document.getElementById('song-toolbar');
+const songTitle = document.getElementById('song-title');
+const songSet = document.getElementById('song-set');
+const songViewButton = document.getElementById('song-view');
+const songViewMenu = document.getElementById('song-view-menu');
+const songClock = document.getElementById('song-clock');
+const songProgress = document.getElementById('song-progress');
+const songPage = document.getElementById('song-page');
+let songPanel = '';
+let checkpointPreview = null;
+let chainExpanded = false;
+let songWorkspace = null;
+
+function syncSongHeader() {
+  const visible = library.hidden && musicEnabled && Boolean(song || songWorkspace);
+  songToolbar.hidden = !visible;
+  songTitle.hidden = !visible;
+  songSet.hidden = !visible || !songWorkspace;
+  document.getElementById('title-bar').classList.toggle('song-title-bar', visible);
+  viewSwitch.hidden = !library.hidden || visible;
+  if (!visible) return;
+  songTitle.textContent = fileName(currentFilePath).replace(/\.md$/i, '');
+  songTitle.title = songTitle.textContent;
+  songViewButton.textContent = songPanel || (musicView === 'cue' ? 'Cue'
+    : musicView === 'sheet' ? 'Song sheet' : 'Lyrics');
+}
+
+function dismissSongMenu(focus = false) {
+  songViewMenu.hidden = true;
+  songViewButton.setAttribute('aria-expanded', 'false');
+  if (focus) songViewButton.focus({ preventScroll: true });
+}
+
+function songAction(label, action, className = '') {
+  const button = document.createElement('button');
+  Object.assign(button, { type: 'button', textContent: label, className });
+  button.addEventListener('click', action);
+  return button;
+}
+
+function showSongPanel(view) {
+  songPanel = view;
+  checkpointPreview = null;
+  songPage.hidden = false;
+  editor.hidden = preview.hidden = musicReader.hidden = lyricCommands.hidden = true;
+  renderSongPage();
+  syncSongHeader();
+  songPage.focus({ preventScroll: true });
+}
+
+function renderSongPage() {
+  songPage.replaceChildren();
+  if (songPanel === 'Song archive') {
+    const archive = editor.value.match(/^ {0,3}(?:#{2,6} +Archive|\[Archive\])(?:[ \t]+#*)?[ \t]*\r?$/mi);
+    const ideas = document.createElement('pre');
+    ideas.textContent = archive ? editor.value.slice(archive.index + archive[0].length).trim() : '';
+    songPage.append(ideas.textContent ? ideas : songMessage('No ideas in Archive yet.'));
+    return;
+  }
+  const checkpoints = songWorkspace?.checkpoints ?? [];
+  if (checkpointPreview) {
+    const heading = document.createElement('h2');
+    const lyrics = document.createElement('pre');
+    heading.textContent = checkpointPreview.name;
+    lyrics.textContent = checkpointPreview.lyrics;
+    songPage.append(heading, songMessage('Saved checkpoint'), lyrics);
+  } else if (checkpoints.length) {
+    for (const snapshot of [...checkpoints].reverse()) {
+      const row = songAction(snapshot.name, () => {
+        checkpointPreview = snapshot;
+        renderSongPage();
+        songPage.focus({ preventScroll: true });
+      }, 'song-checkpoint');
+      songPage.append(row);
+    }
+  } else {
+    songPage.append(songMessage('No checkpoints yet.'));
+  }
+}
+
+function songMessage(text) {
+  const message = document.createElement('p');
+  message.textContent = text;
+  return message;
+}
+
+function leaveSongPanel() {
+  if (checkpointPreview) {
+    checkpointPreview = null;
+    renderSongPage();
+    songPage.focus({ preventScroll: true });
+    return;
+  }
+  songPanel = '';
+  songPage.hidden = true;
+  syncMusicControls();
+  editor.hidden = isPreview || Boolean(musicView);
+  preview.hidden = !isPreview;
+  (musicView ? songLyrics : isPreview ? preview : editor).focus({ preventScroll: true });
+}
+
+function chooseLyricView(view) {
+  songPanel = '';
+  checkpointPreview = null;
+  songPage.hidden = true;
+  if (view) openMusicView(view);
+  else if (musicView || isPreview) editModeBtn.click();
+  else {
+    editor.hidden = false;
+    syncSongHeader();
+    editor.focus({ preventScroll: true });
+  }
+}
+
+function openSongMenu(focusLast = false) {
+  if (!songViewMenu.hidden) return dismissSongMenu(true);
+  const actions = [
+    ['Lyrics', () => chooseLyricView('')],
+    ['Song sheet', () => chooseLyricView('sheet')],
+    ['Cue', () => chooseLyricView('cue')],
+    ['History', () => showSongPanel('History')],
+    ['Song archive', () => showSongPanel('Song archive')],
+    [song ? 'Hide song steps' : 'Show song steps', () => chainSwitch.click()],
+    ...(song ? [['Edit song steps…', () => stepsBtn.click()]] : []),
+    ['More note actions…', () => menuBtn.click()],
+    ['Window settings…', () => document.getElementById('appearance-btn').click()]
+  ];
+  songViewMenu.replaceChildren();
+  let selected;
+  for (const [label, action] of actions) {
+    const item = songAction(label, () => {
+      dismissSongMenu(true);
+      action();
+    }, 'menu-button');
+    item.setAttribute('role', 'menuitem');
+    item.tabIndex = -1;
+    if (label === songViewButton.textContent) {
+      item.setAttribute('aria-current', 'page');
+      selected = item;
+    }
+    songViewMenu.append(item);
+  }
+  songViewMenu.hidden = false;
+  songViewButton.setAttribute('aria-expanded', 'true');
+  (focusLast ? Array.from(songViewMenu.children).at(-1)
+    : selected ?? songViewMenu.firstElementChild).focus();
+}
+
+songViewButton.addEventListener('click', () => openSongMenu());
+songViewButton.addEventListener('keydown', event => {
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  openSongMenu(event.key === 'ArrowUp');
+});
+songViewMenu.addEventListener('keydown', event => {
+  const items = Array.from(songViewMenu.children);
+  const index = items.indexOf(event.target);
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  if (event.key === 'Tab') {
+    dismissSongMenu(true);
+  } else if (step || ['Home', 'End', 'Escape'].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') dismissSongMenu(true);
+    else items[step ? (index + step + items.length) % items.length
+      : event.key === 'Home' ? 0 : items.length - 1].focus();
+  }
+});
+songClock.addEventListener('click', () => {
+  chainExpanded = !chainExpanded;
+  syncChainDisclosure();
+  fitChain();
+});
+songClock.addEventListener('mousedown', event => event.preventDefault());
+document.addEventListener('pointerdown', event => {
+  if (!songViewMenu.hidden && !songViewMenu.contains(event.target)
+    && !songViewButton.contains(event.target)) dismissSongMenu();
+});
 
 // Times live here, never in the note. Times in a song are in milliseconds.
 let songs = JSON.parse(localStorage.getItem('song-chains')) ?? [];
@@ -718,6 +897,11 @@ chainSwitch.addEventListener('click', async () => {
     songs.push(record);
   }
   record.on = !record.on;
+  if (!record.on && !songWorkspace && songPanel) {
+    checkpointPreview = null;
+    leaveSongPanel();
+  }
+  chainExpanded = false;
   loadSong();
   saveSongs();
   editor.focus();
@@ -808,10 +992,12 @@ async function finishSong() {
 
 function drawChain() {
   chain.hidden = stepsBtn.hidden = !song;
+  songClock.hidden = songProgress.hidden = !song;
   chainSwitch.hidden = !musicEnabled || !currentFilePath;
   chainSwitch.textContent = song ? 'Hide song steps' : 'Show song steps';
   chainSwitch.setAttribute('aria-pressed', String(Boolean(song)));
   chainSteps.replaceChildren();
+  songProgress.replaceChildren();
   if (song) {
     for (const [index, step] of song.steps.entries()) {
       const item = document.createElement('li');
@@ -828,9 +1014,14 @@ function drawChain() {
       button.addEventListener('click', () => goToStep(index));
       item.append(button);
       chainSteps.append(item);
+      const segment = document.createElement('span');
+      if (index < song.current || song.finished) segment.className = 'done';
+      if (index === song.current && !song.finished) segment.className = 'current';
+      songProgress.append(segment);
     }
     updateChain();
   }
+  syncSongHeader();
   fitChain();
 }
 
@@ -839,8 +1030,17 @@ function fitChain() {
   chain.classList.remove('compact');
   if (chainSteps.scrollWidth > chainSteps.clientWidth) chain.classList.add('compact');
   // Clicks in this band work without taking the keyboard from Ableton.
-  const { top, bottom } = chain.getBoundingClientRect();
-  void window.padAPI.setQuietArea(top * zoom / 100, bottom * zoom / 100);
+  const clock = songClock.getBoundingClientRect();
+  const expanded = chain.getBoundingClientRect();
+  void window.padAPI.setQuietArea(song ? clock.top * zoom / 100 : 0,
+    song ? Math.max(clock.bottom, expanded.bottom) * zoom / 100 : 0);
+}
+
+function syncChainDisclosure() {
+  const forced = ['over', 'limit'].includes(chain.getAttribute('data-state'));
+  const expanded = chainExpanded || forced;
+  chain.classList.toggle('collapsed', !expanded);
+  songClock.setAttribute('aria-expanded', String(expanded));
 }
 
 function updateChain() {
@@ -873,6 +1073,13 @@ function updateChain() {
   chainMore.setAttribute('data-short', state === 'limit' ? 'Best parts' : '10 more');
   chainNext.textContent = next;
   chainNext.setAttribute('data-short', shortNext);
+  document.getElementById('song-clock-step').textContent = song.finished ? '' : step.name;
+  document.getElementById('song-clock-time').textContent =
+    document.getElementById('chain-time').textContent;
+  document.getElementById('song-clock-state').textContent =
+    state === 'over' ? 'Time up' : notice || (songTiming ? 'Running' : 'Ready');
+  songClock.setAttribute('data-state', state);
+  syncChainDisclosure();
 }
 
 chainToggle.addEventListener('click', () => (songTiming ? pauseSong() : startSong()));
@@ -1271,6 +1478,11 @@ for (const area of [folderFilters, songSections, document.getElementById('librar
 }
 
 function showLibrary(show) {
+  songPanel = '';
+  checkpointPreview = null;
+  chainExpanded = false;
+  songPage.hidden = true;
+  dismissSongMenu();
   if (!show) {
     libraryView = 'notes';
     folderBtn.textContent = 'Notes';
@@ -1282,6 +1494,7 @@ function showLibrary(show) {
   if (show) externalNote.hidden = true;
   allNotesBtn.hidden = viewSwitch.hidden = statusBar.hidden = show;
   if (show) {
+    songWorkspace = null;
     musicEnabled = false;
     musicView = '';
     sectionIndex = cueIndex = 0;
@@ -1304,6 +1517,7 @@ async function openFile(pickFile = window.padAPI.openFile) {
       if (songTiming) await pauseSong();
       if (musicView) editModeBtn.click();
       currentFileId = result.fileId ?? null;
+      songWorkspace = result.songWorkspace ?? null;
       musicEnabled = musicPreference(result.filePath, currentFileId);
       if (musicEnabled && isPreview) editModeBtn.click();
       sectionIndex = cueIndex = 0;
@@ -1449,6 +1663,7 @@ openBtn.addEventListener('click', () => openFile());
 document.getElementById('library-open-btn').addEventListener('click', () => openFile());
 document.getElementById('library-new-btn').addEventListener('click', newFile);
 allNotesBtn.addEventListener('click', async () => {
+  if (songPanel) return leaveSongPanel();
   if (changingFile) return;
   changingFile = true;
   try {
@@ -1906,7 +2121,20 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (document.querySelector?.('dialog[open]')) return;
-  if (musicView === 'cue' && !cueActions.hidden && !e.defaultPrevented
+  if (e.defaultPrevented) return;
+  if (!songViewMenu.hidden) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dismissSongMenu(true);
+    }
+    if (e.key !== 'Tab') return;
+  }
+  if (e.key === 'Escape' && songPanel) {
+    e.preventDefault();
+    leaveSongPanel();
+    return;
+  }
+  if (musicView === 'cue' && !songPanel && !cueActions.hidden
     && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing) {
     const previous = e.ctrlKey ? e.key === 'f' : ['ArrowUp', 'ArrowLeft'].includes(e.key);
     const next = e.ctrlKey ? e.key === 'g' : ['ArrowDown', 'ArrowRight'].includes(e.key);

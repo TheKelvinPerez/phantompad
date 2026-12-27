@@ -7,13 +7,16 @@ function setup(overrides = {}, preferences = new Map(), clock = { awake: 0, wall
   const elements = new Map();
   const node = (id = '') => ({
     value: id === 'opacity-slider' ? '85' : '', textContent: '', checked: true,
-    hidden: id === 'preview' || id === 'editor',
-    attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
+    hidden: ['preview', 'editor', 'song-view-menu', 'song-page'].includes(id),
+    attributes: {}, setAttribute(name, value) { this.attributes[name] = value; },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
     handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
     children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-    focus() {}, contains() { return false; },
+    focus() {}, click() { return this.handlers.click?.({ target: this }); },
+    contains() { return false; },
     clientWidth: 420, scrollTop: 0, offsetHeight: 36,
     get offsetParent() { return element('app'); },
     get firstElementChild() { return this.children[0]; },
@@ -603,6 +606,30 @@ function songPad({ preferences = new Map(), note = {}, ...overrides } = {}) {
   };
 }
 
+test('compact song History previews a checkpoint and returns to the live lyric draft', async () => {
+  const pad = songPad({ note: { songWorkspace: {
+    checkpoints: [{ name: 'First hook', lyrics: '## Hook\nSaved lyric' }]
+  } } });
+  await pad.open();
+  assert.equal(pad.element('song-toolbar').hidden, false);
+  assert.equal(pad.element('song-clock').getAttribute('aria-expanded'), 'false');
+  await pad.click('song-view');
+  const menu = pad.element('song-view-menu');
+  assert.equal(menu.hidden, false);
+  menu.children.find(item => item.textContent === 'History').click();
+  const page = pad.element('song-page');
+  assert.equal(pad.element('editor').hidden, true);
+  assert.equal(menu.hidden, true);
+  page.children.find(row => row.textContent === 'First hook').click();
+  assert.equal(page.children.at(-1).textContent, '## Hook\nSaved lyric');
+  await pad.click('all-notes-btn');
+  await pad.click('all-notes-btn');
+  assert.equal(pad.element('editor').hidden, false);
+  assert.equal(pad.element('editor').value, 'Lyric\n');
+  await pad.click('song-clock');
+  assert.equal(pad.element('song-clock').getAttribute('aria-expanded'), 'true');
+});
+
 test('a song shows its chain and counts only running time, and other notes show nothing', async () => {
   const pad = songPad();
   await pad.run('openFile()');
@@ -664,6 +691,7 @@ test('when time ends the chain offers more time, and at 20 hours it offers to fi
   await pad.work(47);
   assert.deepEqual([pad.text('chain-time'), state(pad)], ['+2:00', 'Time’s up · Beat']);
   assert.deepEqual([pad.text('chain-more'), pad.text('chain-next')], ['10 more minutes', 'Next step']);
+  assert.equal(pad.element('song-clock').getAttribute('aria-expanded'), 'true');
   await pad.click('chain-more');
   assert.equal(pad.text('chain-time'), '10:00');
   assert.equal(pad.element('chain-more').hidden, true);

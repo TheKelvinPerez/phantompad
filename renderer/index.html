@@ -11,6 +11,8 @@
     <header id="title-bar" class="title-bar" data-tauri-drag-region>
       <button id="folder-btn" class="title-button" title="Notes" aria-haspopup="menu" aria-expanded="false">Notes</button>
       <button id="all-notes-btn" class="title-button" hidden><span data-icon="chevron-left"></span>Notes</button>
+      <strong id="song-title" hidden data-tauri-drag-region></strong>
+      <button id="song-set" type="button" hidden aria-haspopup="menu"></button>
       <div id="view-switch" hidden class="view-switch" data-tauri-drag-region role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
@@ -40,6 +42,16 @@
         <button class="menu-button" id="markdown-btn">Markdown cheat sheet</button>
       </div>
     </header>
+    <div id="song-toolbar" hidden>
+      <button id="song-view" type="button" aria-haspopup="menu" aria-expanded="false">Lyrics</button>
+      <button id="song-clock" type="button" hidden aria-controls="song-chain" aria-expanded="false">
+        <span id="song-clock-step"></span>
+        <strong id="song-clock-time"></strong>
+        <span id="song-clock-state"></span>
+      </button>
+      <div id="song-view-menu" class="dropdown-menu" role="menu" hidden></div>
+    </div>
+    <div id="song-progress" hidden aria-hidden="true"></div>
     <section id="library" aria-label="Notes">
       <div class="library-tools">
         <label class="search-field">
@@ -267,6 +279,7 @@
         <button id="cue-next" type="button" aria-keyshortcuts="ArrowDown ArrowRight Control+G">Next line</button>
       </div>
     </section>
+    <section id="song-page" hidden aria-label="Song workspace" tabindex="-1"></section>
     <div id="status-bar" hidden class="status-bar">
       <span id="status-file" class="status-file">Untitled</span>
       <span id="status-meta" class="status-meta"></span>
