@@ -753,6 +753,7 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
   };
   const setOpens = [];
   let rejectEntry = true;
+  let finishToggle;
   const pad = setup({
     openFile: async () => ({ filePath: '/song/00_Project Info/Lyrics.md', content: disk,
       fileId: 'song-note', songWorkspace: workspace }),
@@ -767,6 +768,10 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
       if (rejectEntry && next.entries.length) {
         rejectEntry = false;
         throw new Error('Disk full');
+      }
+      if (next.entries.some(entry => entry.done)
+        && !workspace.entries.some(entry => entry.done)) {
+        await new Promise(resolve => { finishToggle = resolve; });
       }
       return workspace = structuredClone(next);
     }
@@ -804,7 +809,12 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
   await answer('mix-entry-sheet', 'add');
   const checkbox = page.children.find(row => row.className === 'mix-entry').children[0];
   checkbox.checked = true;
-  await checkbox.handlers.change();
+  const toggle = checkbox.handlers.change();
+  act(page.firstElementChild, 'Open only');
+  assert.equal(page.children.find(row => row.className === 'mix-entry').children[0].disabled, true);
+  finishToggle();
+  await toggle;
+  assert.equal(page.children.some(row => row.className === 'mix-entry'), false);
   await node('open-btn').click();
   node('song-view').click();
   act(node('song-view-menu'), 'Mix Notes');

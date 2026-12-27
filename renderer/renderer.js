@@ -1162,7 +1162,9 @@ function renderMixEntries(entries, readOnly) {
     row.setAttribute('data-entry-id', entry.id);
     if (entry.task) {
       const checkbox = document.createElement('input');
-      Object.assign(checkbox, { type: 'checkbox', checked: entry.done, disabled: readOnly });
+      Object.assign(checkbox, {
+        type: 'checkbox', checked: entry.done, disabled: readOnly || workspaceSaving
+      });
       checkbox.addEventListener('change', async () => {
         const path = currentFilePath;
         const controls = Array.from(songPage.children)
@@ -1171,15 +1173,16 @@ function renderMixEntries(entries, readOnly) {
         for (const control of controls) control.disabled = true;
         const entries = songWorkspace.entries.map(item => item.id === entry.id
           ? { ...item, done: checkbox.checked } : item);
-        const success = await saveWorkspace({ entries });
+        await saveWorkspace({ entries });
         if (path !== currentFilePath || songPanel !== 'Mix Notes') return;
-        if (!success) checkbox.checked = entry.done;
-        if (success) {
-          renderSongPage();
+        const filterFocused = document.activeElement === songPage.firstElementChild?.children[1];
+        renderSongPage();
+        if (filterFocused) songPage.firstElementChild.children[1].focus();
+        else {
           const updated = Array.from(songPage.children)
             .find(item => item.getAttribute('data-entry-id') === entry.id);
           (updated?.firstElementChild ?? songPage).focus({ preventScroll: true });
-        } else for (const control of controls) control.disabled = false;
+        }
       });
       row.append(checkbox);
     }
