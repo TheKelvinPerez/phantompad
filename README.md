@@ -48,18 +48,27 @@ starter. Run `music-project open-song <ID>` to open its Beat and PhantomPad
 note. Use `--note-only` to open the note by itself. An installed build with
 document opening support is required for the launcher handoff.
 
-The current view label opens the song menu. Choose **Preview** to read the
-rendered Markdown or press **⌘E** to switch between Lyrics and Preview.
-Use **⌘S** or **Save now** to record the current lyrics in **History**.
-Autosave writes the draft as you work. Saving identical lyrics again skips the
-duplicate History entry. If you use Music Mode without a linked Ableton project,
-History is stored on this Mac. The set button links or opens local Ableton sets and
-keeps the same note across versions. **Show song steps** adds the compact timer.
-Click the countdown to show the full steps and controls.
+The current view label opens the song menu.
+
+- Choose **Preview** to read the rendered Markdown, or press **⌘E** to switch
+  between Lyrics and Preview. **Song sheet** and **Cue** are also in the menu.
+- Press **⌘S** or choose **Save now** to record the current lyrics in **History**.
+  Autosave writes the draft as you work. Repeated saves of identical lyrics
+  skip the duplicate History entry.
+- In **History**, open a saved version and select **Compare with live lyrics**.
+  To bring back a matching section, select **Restore** for that section and
+  confirm. PhantomPad records a recovery version of your draft first.
+- Put alternate lines and ideas under `## Archive` in Lyrics. **Song archive**
+  shows those lines on their own. **Song sheet** and **Cue** skip them.
+
+The set button links or opens local Ableton sets and keeps the same note across
+versions. **Show song steps** adds the compact timer. Click the countdown to
+show the full steps and controls.
 
 Keep `00_Project Info/Lyrics.md` and its adjacent `.phantompad-song.json` with
 the Live Project when moving it. The Markdown holds the live lyrics and Archive.
 The local metadata file holds set links, Mix Notes, and saved checkpoints.
+For Music Mode notes without a linked Ableton project, History stays on this Mac.
 
 ## Install on macOS
 
@@ -82,8 +91,15 @@ replacing its application bundle.
 | --- | --- |
 | Show or hide the pad | Control + Option + Shift + P |
 | New note | Command + N |
+| Search the Notes library | Command + F |
+| Move through the Notes library and open a note | Up, Down, Return |
 | Open file | Command + O |
-| Save | Command + S |
+| Save now and record changed lyrics in History in Music Mode | Command + S |
+| Toggle Markdown Preview from Write or Lyrics | Command + E |
+| Cue previous line | Up, Left, Control + F |
+| Cue next line | Down, Right, Control + G |
+| Go back from a song view or note | Command + [ |
+| Minimize | Command + M |
 | Quit with unsaved-change protection | Command + Q |
 | Make text and buttons bigger or smaller | Command + Plus, Command + Minus |
 | Return to normal size | Command + 0 |

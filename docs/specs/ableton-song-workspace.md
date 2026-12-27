@@ -63,7 +63,8 @@ using it as the foundation for this work. Keep open worktrees separate.
   width. Truncate a long title before dropping an essential control. Keep menus
   inside the panel and usable at the supported minimum height.
 - The current-view button opens the grouped song menu. It offers Lyrics,
-  Song sheet, Cue, Mix Notes, History, Song archive, and song actions. Show the
+  Preview, Song sheet, Cue, Mix Notes, History, Song archive, and song actions.
+  Command + E switches between editing and Markdown Preview. Show the
   selected view. Keep view-specific primary actions in their views. History
   opens directly to its list. Back from a checkpoint goes to History, and Back
   from History returns to the originating live view.
@@ -105,10 +106,14 @@ using it as the foundation for this work. Keep open worktrees separate.
 
 ### SW-04 · Checkpoint, compare, and restore lyrics
 
-- **Save checkpoint** creates a named, immutable snapshot. History distinguishes
-  named, set-linked, and automatic recovery checkpoints. The empty view
-  offers a way back to Lyrics and explains when checkpoints appear. Song
-  archive remains the place for ideas and alternate lines.
+- **Save now** and Command + S record the lyrics in History, including when
+  autosave has already written that draft. Autosave alone writes the draft.
+  Saving identical lyrics again skips the duplicate History entry. Preserve
+  the lyrics present when the user saves, including during an in-flight autosave.
+- **Save checkpoint** can also create a named snapshot for linked songs.
+  History shows saved lyrics, named checkpoints, set associations, and
+  recovery checkpoints. The empty view shows the save shortcut. Song archive
+  remains the place for ideas and alternate lines.
 - Compare a saved checkpoint with the current draft by section. Show unchanged
   sections and line additions/removals with labels or signs as well as color.
   Identify repeated section headings unambiguously. Offer a read-only preview
@@ -157,6 +162,8 @@ using it as the foundation for this work. Keep open worktrees separate.
   song identity, title, version links, timer metadata, Mix Notes, and checkpoint
   metadata outside the lyric text. New metadata is versioned. One project owns
   the relative note path, zero or more set links, and the checkpoint IDs.
+- Music Mode notes without a linked project keep their lyric History in local
+  app storage on the Mac.
 - At the launcher/app boundary pass or resolve the existing project root and
   stable song ID. File references are project-relative paths. Validate links
   after resolving them, including symlinks. Invalid or out-of-project set
