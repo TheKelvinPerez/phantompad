@@ -752,6 +752,7 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
     ], entries: [], checkpoints: []
   };
   const setOpens = [];
+  let rejectEntry = true;
   const pad = setup({
     openFile: async () => ({ filePath: '/song/00_Project Info/Lyrics.md', content: disk,
       fileId: 'song-note', songWorkspace: workspace }),
@@ -762,7 +763,13 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
       return path;
     },
     openSongSet: async id => setOpens.push(id),
-    saveSongWorkspace: async next => workspace = structuredClone(next)
+    saveSongWorkspace: async next => {
+      if (rejectEntry && next.entries.length) {
+        rejectEntry = false;
+        throw new Error('Disk full');
+      }
+      return workspace = structuredClone(next);
+    }
   });
   const node = pad.element;
   const page = node('song-page');
@@ -792,11 +799,21 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
   await answer('mix-entry-sheet', 'add', {
     'mix-entry-type': 'task', 'mix-entry-text': 'Check the kick and bass in mono'
   });
+  assert.equal(node('mix-entry-text').value, 'Check the kick and bass in mono');
+  assert.match(pad.errors.at(-1), /Disk full/);
+  await answer('mix-entry-sheet', 'add');
   const checkbox = page.children.find(row => row.className === 'mix-entry').children[0];
   checkbox.checked = true;
   await checkbox.handlers.change();
+  await node('open-btn').click();
+  node('song-view').click();
+  act(node('song-view-menu'), 'Mix Notes');
   act(page.children.at(-1), 'Save checkpoint');
-  await answer('checkpoint-sheet', 'save', { 'checkpoint-name': 'Mix A bounce' });
+  assert.equal(node('checkpoint-set').value, '');
+  assert.deepEqual(node('checkpoint-set').children.map(option => option.value), ['', 'mix-a']);
+  await answer('checkpoint-sheet', 'save', {
+    'checkpoint-name': 'Mix A bounce', 'checkpoint-set': 'mix-a'
+  });
   assert.equal(workspace.sets[1].checkpointId, workspace.checkpoints[0].id);
 
   node('song-view').click();
@@ -815,6 +832,67 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
   assert.equal(disk, '# Song\n\n## Hook\nOld line\n\n## Verse 1\nKeep me\n');
   assert.match(workspace.checkpoints.at(-1).lyrics, /New line/);
   assert.equal(workspace.checkpoints[0].entries[0].done, true);
+});
+
+test('song dialogs cannot rename or save content into a different song opened while typing', async () => {
+  let id = 1;
+  let writes = 0;
+  const pad = setup({
+    openFile: async () => ({
+      filePath: `/song/${id}/00_Project Info/Lyrics.md`, content: '## Hook\n',
+      songWorkspace: { id: String(id), title: '', sets: [], entries: [], checkpoints: [] }
+    }),
+    saveSongWorkspace: async () => { writes++; },
+    renameSongWorkspace: async () => { writes++; }
+  });
+  const node = pad.element;
+  for (const [sheet, menu, result] of [
+    ['song-rename-sheet', 'Rename song…', 'rename'],
+    ['checkpoint-sheet', 'Save checkpoint…', 'save'],
+    ['mix-entry-sheet', 'Add to Mix Notes', 'add']
+  ]) {
+    node(sheet).showModal = () => {};
+    node('song-rename-input').select = () => {};
+    await node('open-btn').click();
+    node('song-view').click();
+    const songMenu = node('song-view-menu');
+    if (sheet === 'mix-entry-sheet') {
+      songMenu.children.find(row => row.textContent === 'Mix Notes').click();
+      node('song-page').children.at(-1).children[0].click();
+    } else songMenu.children.find(row => row.textContent === menu).click();
+    id++;
+    await node('open-btn').click();
+    node('song-rename-input').value = node('checkpoint-name').value
+      = node('mix-entry-text').value = 'For the previous song';
+    node(sheet).returnValue = result;
+    await node(sheet).handlers.close();
+  }
+  assert.equal(writes, 0);
+  assert.equal(node('song-title').textContent, '4');
+});
+
+test('restoring lyrics to a final heading without a newline preserves that heading', async () => {
+  let disk = '## Hook';
+  const pad = songPad({
+    note: { content: disk, songWorkspace: { sets: [], entries: [],
+      checkpoints: [{ name: 'First hook', lyrics: '## Hook\nSaved line' }] } },
+    readNote: async () => disk,
+    saveSongWorkspace: async workspace => workspace,
+    saveFile: async (path, text) => { disk = text; return path; }
+  });
+  await pad.open();
+  const node = pad.element;
+  node('restore-section-sheet').showModal = () => {};
+  node('song-view').click();
+  node('song-view-menu').children.find(row => row.textContent === 'History').click();
+  const page = node('song-page');
+  page.children.find(row => row.textContent === 'First hook').click();
+  page.children.find(row => row.textContent === 'Compare with live lyrics').click();
+  page.children.find(row => row.children.some(item => item.textContent === 'Restore Hook…'))
+    .children.find(item => item.textContent === 'Restore Hook…').click();
+  node('restore-section-sheet').returnValue = 'restore';
+  await node('restore-section-sheet').handlers.close();
+  assert.equal(disk, '## Hook\nSaved line');
 });
 
 test('a song shows its chain and counts only running time, and other notes show nothing', async () => {

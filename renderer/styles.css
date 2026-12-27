@@ -573,6 +573,7 @@ body.dark-mode {
 #song-progress .current { background: var(--accent); }
 #song-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 #song-page:focus { outline: none; }
+.song-link-error { margin: 0; padding: 8px 12px; color: var(--secondary); background: var(--control); font-size: 12px; }
 #song-page > :first-child { margin-top: 0; }
 #song-page pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .song-checkpoint { display: block; width: 100%; margin-bottom: 8px; text-align: left; }

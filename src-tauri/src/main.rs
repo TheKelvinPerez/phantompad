@@ -33,6 +33,7 @@ struct Note {
     content: String,
     outside_library: bool,
     song_workspace: Option<song_workspace::SongWorkspace>,
+    song_workspace_error: Option<String>,
 }
 
 // A rename on the same filesystem preserves the inode and creation time.
@@ -418,6 +419,7 @@ async fn create_note(
         content: String::new(),
         outside_library: false,
         song_workspace: None,
+        song_workspace_error: None,
     }))
 }
 
@@ -621,15 +623,7 @@ async fn open_note(
     if !file_path.starts_with(&folder) || !is_note(&file_path) || !file_path.is_file() {
         return Err("Choose a note from your notes folder.".into());
     }
-    let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
-    *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
-    Ok(Some(Note {
-        file_id: note_file_id(&file_path),
-        song_workspace: song_workspace::load(&file_path)?,
-        file_path,
-        content,
-        outside_library: false,
-    }))
+    read_opened_note(&app, &selected, file_path)
 }
 
 #[tauri::command]
@@ -658,7 +652,10 @@ fn read_opened_note(
 ) -> Result<Option<Note>, String> {
     let file_path = path.canonicalize().map_err(|error| error.to_string())?;
     let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
-    let song_workspace = song_workspace::load(&file_path)?;
+    let (song_workspace, song_workspace_error) = match song_workspace::load(&file_path) {
+        Ok(workspace) => (workspace, None),
+        Err(error) => (None, Some(error)),
+    };
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
     let outside_library = notes_folder(app)
         .and_then(|folder| folder.canonicalize().map_err(|error| error.to_string()))
@@ -673,6 +670,7 @@ fn read_opened_note(
         content,
         outside_library,
         song_workspace,
+        song_workspace_error,
     }))
 }
 

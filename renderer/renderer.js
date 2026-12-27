@@ -914,11 +914,12 @@ document.addEventListener('pointerdown', event => {
 function renameWorkspaceSong() {
   const sheet = document.getElementById('song-rename-sheet');
   const input = document.getElementById('song-rename-input');
+  const stillOpen = songDialogTarget();
   document.getElementById('song-rename-id').textContent = `Song ID · ${songWorkspace.id}`;
   input.value = songWorkspace.title;
   sheet.returnValue = '';
   sheet.addEventListener('close', async () => {
-    if (sheet.returnValue !== 'rename' || changingFile) return;
+    if (sheet.returnValue !== 'rename' || changingFile || !stillOpen()) return;
     changingFile = true;
     try {
       if (pendingSave && !await pendingSave) return;
@@ -938,6 +939,12 @@ function renameWorkspaceSong() {
   }, { once: true });
   sheet.showModal();
   input.select();
+}
+
+function songDialogTarget() {
+  const path = currentFilePath;
+  const id = songWorkspace.id;
+  return () => currentFilePath === path && songWorkspace?.id === id;
 }
 
 async function saveWorkspace(patch) {
@@ -1052,39 +1059,45 @@ function makeCheckpoint(name, details = {}) {
   };
 }
 
-function nameCheckpoint(mix) {
+function nameCheckpoint(mix, draft = null) {
   if (!songWorkspace || workspaceSaving) return;
   const sheet = document.getElementById('checkpoint-sheet');
   const input = document.getElementById('checkpoint-name');
   const pick = document.getElementById('checkpoint-set');
   const title = document.getElementById('checkpoint-sheet-title');
+  const stillOpen = songDialogTarget();
   title.textContent = mix ? 'Save mix checkpoint' : 'Save lyric checkpoint';
-  input.value = '';
+  input.value = draft?.name ?? '';
   pick.replaceChildren();
-  for (const set of [...(mix ? [] : [{ id: '', label: 'No linked set' }]),
-    ...songWorkspace.sets]) {
+  const eligible = mix ? songWorkspace.sets.filter(set => set.role === 'mix') : songWorkspace.sets;
+  const defaultSet = mix ? { id: '', label: 'Choose a mix set' } : { id: '', label: 'No linked set' };
+  for (const set of [defaultSet, ...eligible]) {
     const option = document.createElement('option');
     option.value = set.id;
     option.textContent = set.label;
     pick.append(option);
   }
-  if (mix && !activeSongSet) {
-    void window.padAPI.showError('Choose the Ableton set before saving a mix checkpoint.');
+  if (mix && !eligible.length) {
+    void window.padAPI.showError('Link a mix set before saving a mix checkpoint.');
     return;
   }
-  pick.value = mix ? activeSongSet.id : '';
-  pick.disabled = mix;
+  pick.value = draft?.setId ?? (mix && activeSongSet?.role === 'mix' ? activeSongSet.id : '');
+  pick.required = mix;
   sheet.returnValue = '';
   sheet.addEventListener('close', async () => {
     const name = input.value.trim();
-    if (sheet.returnValue !== 'save' || !name) return;
+    if (sheet.returnValue !== 'save' || !name || !stillOpen()) return;
+    if (mix && !eligible.some(set => set.id === pick.value)) {
+      nameCheckpoint(mix, { name });
+      return;
+    }
     const snapshot = makeCheckpoint(name, { setId: pick.value || null,
       entries: mix ? songWorkspace.entries : null });
     const sets = songWorkspace.sets.map(set => set.id === snapshot.setId
       ? { ...set, checkpointId: snapshot.id } : set);
     if (await saveWorkspace({ sets, checkpoints: [...songWorkspace.checkpoints, snapshot] })) {
       showSongPanel('History');
-    }
+    } else if (stillOpen()) nameCheckpoint(mix, { name, setId: pick.value });
   }, { once: true });
   sheet.showModal();
   input.focus();
@@ -1137,7 +1150,7 @@ function renderMixPage() {
   renderMixEntries(entries.filter(entry => !mixOpenOnly || !entry.task || !entry.done), false);
   const actions = document.createElement('div');
   actions.className = 'mix-actions';
-  actions.append(songAction('Add to Mix Notes', addMixEntry, entries.length ? '' : 'primary'));
+  actions.append(songAction('Add to Mix Notes', () => addMixEntry(), entries.length ? '' : 'primary'));
   if (entries.length) actions.append(songAction('Save checkpoint', () => nameCheckpoint(true)));
   songPage.append(actions);
 }
@@ -1152,7 +1165,10 @@ function renderMixEntries(entries, readOnly) {
       Object.assign(checkbox, { type: 'checkbox', checked: entry.done, disabled: readOnly });
       checkbox.addEventListener('change', async () => {
         const path = currentFilePath;
-        checkbox.disabled = true;
+        const controls = Array.from(songPage.children)
+          .filter(item => item.className === 'mix-entry' && item.firstElementChild?.type === 'checkbox')
+          .map(item => item.firstElementChild);
+        for (const control of controls) control.disabled = true;
         const entries = songWorkspace.entries.map(item => item.id === entry.id
           ? { ...item, done: checkbox.checked } : item);
         const success = await saveWorkspace({ entries });
@@ -1163,7 +1179,7 @@ function renderMixEntries(entries, readOnly) {
           const updated = Array.from(songPage.children)
             .find(item => item.getAttribute('data-entry-id') === entry.id);
           (updated?.firstElementChild ?? songPage).focus({ preventScroll: true });
-        } else checkbox.disabled = false;
+        } else for (const control of controls) control.disabled = false;
       });
       row.append(checkbox);
     }
@@ -1183,7 +1199,7 @@ function renderMixEntries(entries, readOnly) {
   }
 }
 
-function addMixEntry() {
+function addMixEntry(draft = null) {
   if (workspaceSaving) return;
   const sheet = document.getElementById('mix-entry-sheet');
   const type = document.getElementById('mix-entry-type');
@@ -1191,6 +1207,7 @@ function addMixEntry() {
   const mix = document.getElementById('mix-entry-set');
   const section = document.getElementById('mix-entry-section');
   const bar = document.getElementById('mix-entry-bar');
+  const stillOpen = songDialogTarget();
   mix.replaceChildren();
   for (const set of [{ id: '', label: 'All mixes' }, ...songWorkspace.sets.filter(set => set.role === 'mix')]) {
     const option = document.createElement('option');
@@ -1198,17 +1215,21 @@ function addMixEntry() {
     option.textContent = set.label;
     mix.append(option);
   }
-  mix.value = section.value = bar.value = input.value = '';
-  type.value = 'task';
+  mix.value = draft?.setId ?? '';
+  section.value = draft?.section ?? '';
+  bar.value = draft?.bar ?? '';
+  input.value = draft?.text ?? '';
+  type.value = draft?.task === false ? 'note' : 'task';
   sheet.returnValue = '';
   sheet.addEventListener('close', async () => {
     const text = input.value.trim();
-    if (sheet.returnValue !== 'add' || !text) return;
+    if (sheet.returnValue !== 'add' || !text || !stillOpen()) return;
     const entry = {
-      id: crypto.randomUUID(), text, task: type.value === 'task', done: false,
+      id: draft?.id ?? crypto.randomUUID(), text, task: type.value === 'task', done: false,
       setId: mix.value || null, section: section.value.trim() || null, bar: Number(bar.value) || null
     };
     if (await saveWorkspace({ entries: [...songWorkspace.entries, entry] })) renderSongPage();
+    else if (stillOpen()) addMixEntry(entry);
   }, { once: true });
   sheet.showModal();
   input.focus();
@@ -1287,10 +1308,11 @@ function renderCheckpointDiff(snapshot) {
 
 function confirmSectionRestore(label, before, after, source) {
   const sheet = document.getElementById('restore-section-sheet');
+  const stillOpen = songDialogTarget();
   document.getElementById('restore-section-title').textContent = `Restore ${label}?`;
   sheet.returnValue = '';
   sheet.addEventListener('close', async () => {
-    if (sheet.returnValue !== 'restore' || changingFile || workspaceSaving) return;
+    if (sheet.returnValue !== 'restore' || !stillOpen() || changingFile || workspaceSaving) return;
     const path = currentFilePath;
     changingFile = true;
     try {
@@ -1305,15 +1327,20 @@ function confirmSectionRestore(label, before, after, source) {
         renderSongPage();
         return;
       }
-      const recovery = makeCheckpoint(`Before restoring ${label}`, { recovery: true });
-      if (!await saveWorkspace({ checkpoints: [...songWorkspace.checkpoints, recovery] })) return;
+      const name = `Before restoring ${label}`;
+      if (!songWorkspace.checkpoints.some(item => item.recovery && item.name === name
+        && item.lyrics === source)) {
+        const recovery = makeCheckpoint(name, { recovery: true });
+        if (!await saveWorkspace({ checkpoints: [...songWorkspace.checkpoints, recovery] })) return;
+      }
       const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
       const from = lines.slice(0, after.start).join('').length;
       const to = from + lines.slice(after.start, after.start + after.lines.length).join('').length;
       const eol = source.includes('\r\n') ? '\r\n' : '\n';
       const replacement = before.lines.join(eol);
+      const prefix = from && source[from - 1] !== '\n' && replacement ? eol : '';
       const separator = to < source.length && before.lines.length ? eol : '';
-      const next = source.slice(0, from) + replacement + separator + source.slice(to);
+      const next = source.slice(0, from) + prefix + replacement + separator + source.slice(to);
       if (!await window.padAPI.saveFile(path, next, undefined, undefined, diskContent)) return;
       editor.value = diskContent = next;
       hasUnsavedChanges = false;
@@ -2121,6 +2148,7 @@ function showLibrary(show) {
   chainExpanded = false;
   beforeHistory = beforeSongSets = '';
   songPage.hidden = true;
+  document.getElementById('song-link-error').hidden = true;
   dismissSongMenu();
   if (!show) {
     libraryView = 'notes';
@@ -2173,6 +2201,11 @@ async function openFile(pickFile = window.padAPI.openFile) {
       hasUnsavedChanges = false;
       startAutoSave();
       showLibrary(false);
+      if (result.songWorkspaceError) {
+        const warning = document.getElementById('song-link-error');
+        warning.textContent = `The lyrics are available. ${result.songWorkspaceError}`;
+        warning.hidden = false;
+      }
       updateStatus();
     }
   } catch (error) {
@@ -2788,7 +2821,11 @@ document.addEventListener('keydown', async (e) => {
   }
   if (e.key === 'Escape' && songPanel) {
     e.preventDefault();
-    leaveSongPanel();
+    if (menuBtn.getAttribute('aria-expanded') === 'true') {
+      dropdownMenu.classList.remove('show');
+      menuBtn.setAttribute('aria-expanded', 'false');
+      songViewButton.focus();
+    } else leaveSongPanel();
     return;
   }
   if (musicView === 'cue' && !songPanel && !cueActions.hidden

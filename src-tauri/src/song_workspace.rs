@@ -335,5 +335,6 @@ pub async fn rename_song_workspace(
         content,
         outside_library: true,
         song_workspace,
+        song_workspace_error: None,
     })
 }
