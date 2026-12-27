@@ -12,7 +12,7 @@
       <button id="folder-btn" class="title-button" title="Notes" aria-haspopup="menu" aria-expanded="false">Notes</button>
       <button id="all-notes-btn" class="title-button" hidden><span data-icon="chevron-left"></span>Notes</button>
       <strong id="song-title" hidden data-tauri-drag-region></strong>
-      <button id="song-set" type="button" hidden aria-haspopup="menu"></button>
+      <button id="song-set" type="button" hidden aria-controls="song-page"></button>
       <div id="view-switch" hidden class="view-switch" data-tauri-drag-region role="group" aria-label="Note view">
         <button id="edit-mode-btn" type="button" aria-pressed="true" aria-controls="editor">Write</button>
         <button id="preview-mode-btn" type="button" aria-pressed="false" aria-controls="preview">Preview</button>
@@ -52,6 +52,71 @@
       <div id="song-view-menu" class="dropdown-menu" role="menu" hidden></div>
     </div>
     <div id="song-progress" hidden aria-hidden="true"></div>
+    <dialog id="mix-entry-sheet" class="sheet" aria-labelledby="mix-entry-title">
+      <h2 id="mix-entry-title">Add to Mix Notes</h2>
+      <form method="dialog">
+        <label for="mix-entry-type">Type</label>
+        <select id="mix-entry-type" class="name-field">
+          <option value="task">Task</option>
+          <option value="note">Note</option>
+        </select>
+        <label for="mix-entry-text">Text</label>
+        <textarea id="mix-entry-text" rows="3" maxlength="4000" required></textarea>
+        <label for="mix-entry-set">Mix version (optional)</label>
+        <select id="mix-entry-set" class="name-field"></select>
+        <label for="mix-entry-section">Section (optional)</label>
+        <input id="mix-entry-section" class="name-field" maxlength="100">
+        <label for="mix-entry-bar">Bar (optional)</label>
+        <input id="mix-entry-bar" class="name-field" type="number" min="1" max="99999">
+        <button class="primary" value="add">Add</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="checkpoint-sheet" class="sheet" aria-labelledby="checkpoint-sheet-title">
+      <h2 id="checkpoint-sheet-title">Save checkpoint</h2>
+      <form method="dialog">
+        <label for="checkpoint-name">Name</label>
+        <input id="checkpoint-name" class="name-field" maxlength="100" required>
+        <label id="checkpoint-set-label" for="checkpoint-set">Link to Ableton set</label>
+        <select id="checkpoint-set" class="name-field"></select>
+        <button class="primary" value="save">Save checkpoint</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="restore-section-sheet" class="sheet" aria-labelledby="restore-section-title">
+      <h2 id="restore-section-title">Restore section?</h2>
+      <p>PhantomPad saves your current draft to History before replacing this section.</p>
+      <form method="dialog">
+        <button class="primary" value="restore">Restore section</button>
+        <button value="cancel">Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="song-rename-sheet" class="sheet" aria-labelledby="song-rename-title">
+      <h2 id="song-rename-title">Rename song</h2>
+      <p id="song-rename-id"></p>
+      <form id="song-rename-form" method="dialog">
+        <label for="song-rename-input">Song title</label>
+        <input id="song-rename-input" class="name-field" maxlength="100" required>
+        <button class="primary" value="rename">Save title</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="song-set-sheet" class="sheet" aria-labelledby="song-set-title">
+      <h2 id="song-set-title">Link an Ableton set</h2>
+      <p id="song-set-path"></p>
+      <form method="dialog">
+        <label for="song-set-label">Set label</label>
+        <input id="song-set-label" class="name-field" maxlength="60" required>
+        <label for="song-set-role">Open in</label>
+        <select id="song-set-role" class="name-field">
+          <option value="beat">Lyrics</option>
+          <option value="vocals">Cue</option>
+          <option value="mix">Mix Notes</option>
+        </select>
+        <button class="primary" value="link">Link set</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </form>
+    </dialog>
     <aside id="outside-change" hidden role="status">
       <p id="outside-text"></p>
       <div id="outside-actions"></div>

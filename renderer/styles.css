@@ -575,8 +575,31 @@ body.dark-mode {
 #song-page > :first-child { margin-top: 0; }
 #song-page pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .song-checkpoint { display: block; width: 100%; margin-bottom: 8px; text-align: left; }
+.song-checkpoint small, .mix-entry small {
+  display: block;
+  color: var(--secondary);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.song-set-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.song-set-row .song-checkpoint { width: auto; flex: 1 1 118px; margin: 0; }
+#song-page .diff-added, #song-page .diff-removed, #song-page .diff-context {
+  margin: 3px 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.diff-added { border-left: 2px solid var(--accent); background: var(--control); }
+.diff-removed { border-left: 2px solid var(--muted); text-decoration: line-through; }
+#song-page section + section { margin-top: 16px; }
+.mix-summary, .mix-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mix-summary { justify-content: space-between; }
+.mix-summary [aria-pressed="true"] { color: var(--accent); background: var(--hover); }
+.mix-actions { margin-top: 15px; }
+.mix-entry { display: flex; align-items: flex-start; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mix-entry input { accent-color: var(--accent); }
+#mix-entry-text { width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--control); }
 @media (max-width: 320px) {
-  #song-clock-step { display: none; }
+  #song-clock-step, #song-clock[data-state="limit"] #song-clock-state { display: none; }
   #song-set { max-width: 75px; }
 }
 #song-chain:is([data-state="over"], [data-state="limit"]) {

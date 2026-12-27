@@ -17,7 +17,7 @@ function setup(overrides = {}, preferences = new Map(), clock = { awake: 0, wall
     children: [], append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-    focus() {}, click() { return this.handlers.click?.({ target: this }); },
+    focus() {}, click() { return this.handlers.click?.({ target: this, stopPropagation() {} }); },
     contains() { return false; },
     clientWidth: 420, scrollTop: 0, offsetHeight: 36,
     get offsetParent() { return element('app'); },
@@ -58,6 +58,7 @@ function setup(overrides = {}, preferences = new Map(), clock = { awake: 0, wall
       removeItem: key => preferences.delete(key) },
     setInterval: (fn, ms) => { ticks.set(ms, fn); return ms; }, clearInterval: ms => ticks.delete(ms), console,
     ResizeObserver: class { observe() {} },
+    crypto: require('node:crypto').webcrypto,
     Date: class extends Date { static now() { return clock.wall; } }
   });
   vm.runInContext(fs.readFileSync(require.resolve('../renderer/renderer.js'), 'utf8'), context);
@@ -732,13 +733,88 @@ test('compact song History previews a checkpoint and returns to the live lyric d
   assert.equal(pad.element('editor').hidden, true);
   assert.equal(menu.hidden, true);
   page.children.find(row => row.textContent === 'First hook').click();
-  assert.equal(page.children.at(-1).textContent, '## Hook\nSaved lyric');
+  assert.equal(page.children.find(item => item.textContent === '## Hook\nSaved lyric')?.textContent,
+    '## Hook\nSaved lyric');
   await pad.click('all-notes-btn');
   await pad.click('all-notes-btn');
   assert.equal(pad.element('editor').hidden, false);
   assert.equal(pad.element('editor').value, 'Lyric\n');
   await pad.click('song-clock');
   assert.equal(pad.element('song-clock').getAttribute('aria-expanded'), 'true');
+});
+
+test('a linked mix preserves checkpoint lyrics and completed tasks while the live Hook can be restored', async () => {
+  let disk = '# Song\n\n## Hook\nOld line\n\n## Verse 1\nKeep me\n';
+  let workspace = {
+    id: '01', title: 'After Hours', sets: [
+      { id: 'beat', role: 'beat', label: 'Beat', path: 'Beat.als' },
+      { id: 'mix-a', role: 'mix', label: 'Mix A', path: 'Mix A.als' }
+    ], entries: [], checkpoints: []
+  };
+  const setOpens = [];
+  const pad = setup({
+    openFile: async () => ({ filePath: '/song/00_Project Info/Lyrics.md', content: disk,
+      fileId: 'song-note', songWorkspace: workspace }),
+    readNote: async () => disk,
+    saveFile: async (path, next, _name, _destination, expected) => {
+      assert.equal(expected, disk);
+      disk = next;
+      return path;
+    },
+    openSongSet: async id => setOpens.push(id),
+    saveSongWorkspace: async next => workspace = structuredClone(next)
+  });
+  const node = pad.element;
+  const page = node('song-page');
+  const act = (parent, text) => {
+    const child = parent.children.find(item => item.textContent === text);
+    assert.ok(child, `expected action: ${text}`);
+    return child.click();
+  };
+  const answer = async (id, value, fields = {}) => {
+    const sheet = node(id);
+    for (const [name, text] of Object.entries(fields)) node(name).value = text;
+    sheet.returnValue = value;
+    await sheet.handlers.close();
+  };
+  for (const id of ['mix-entry-sheet', 'checkpoint-sheet', 'restore-section-sheet']) {
+    node(id).showModal = () => {};
+  }
+  await node('open-btn').click();
+  assert.equal(node('song-title').textContent, '01 · After Hours');
+  node('song-set').click();
+  const mixLink = page.children.find(row => row.children[0]?.textContent === 'Mix A');
+  await mixLink.children[0].click();
+  assert.deepEqual(setOpens, ['mix-a']);
+  assert.equal(node('song-view').textContent, 'Mix Notes');
+
+  act(page.children.at(-1), 'Add to Mix Notes');
+  await answer('mix-entry-sheet', 'add', {
+    'mix-entry-type': 'task', 'mix-entry-text': 'Check the kick and bass in mono'
+  });
+  const checkbox = page.children.find(row => row.className === 'mix-entry').children[0];
+  checkbox.checked = true;
+  await checkbox.handlers.change();
+  act(page.children.at(-1), 'Save checkpoint');
+  await answer('checkpoint-sheet', 'save', { 'checkpoint-name': 'Mix A bounce' });
+  assert.equal(workspace.sets[1].checkpointId, workspace.checkpoints[0].id);
+
+  node('song-view').click();
+  act(node('song-view-menu'), 'Lyrics');
+  pad.edit('# Song\n\n## Hook\nNew line\n\n## Verse 1\nKeep me\n');
+  await pad.tick();
+  node('song-view').click();
+  act(node('song-view-menu'), 'History');
+  act(page, 'Mix A bounce');
+  assert.equal(page.children.find(row => row.className === 'mix-entry').children[0].checked, true);
+  act(page, 'Compare with live lyrics');
+  const hook = page.children.find(row => row.children[0]?.textContent === 'Hook');
+  assert.ok(hook.children.some(row => row.textContent === '+  New line'));
+  act(hook, 'Restore Hook…');
+  await answer('restore-section-sheet', 'restore');
+  assert.equal(disk, '# Song\n\n## Hook\nOld line\n\n## Verse 1\nKeep me\n');
+  assert.match(workspace.checkpoints.at(-1).lyrics, /New line/);
+  assert.equal(workspace.checkpoints[0].entries[0].done, true);
 });
 
 test('a song shows its chain and counts only running time, and other notes show nothing', async () => {
