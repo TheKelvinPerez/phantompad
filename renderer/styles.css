@@ -515,7 +515,8 @@ body.dark-mode {
   min-height: 44px;
   border-bottom: 1px solid var(--line);
 }
-.song-title-bar #all-notes-btn { width: 28px; overflow: hidden; padding: 4px; }
+.song-title-bar #all-notes-btn { width: 28px; padding: 4px; }
+.song-title-bar .back-label { display: none; }
 .song-title-bar .window-controls { grid-column: 4; }
 .song-title-bar :is(#appearance-btn, #menu-btn) { display: none; }
 #song-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

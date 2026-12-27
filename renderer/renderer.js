@@ -1548,7 +1548,8 @@ function updateChain() {
   document.getElementById('chain-toggle-label').textContent = songTiming ? 'Pause'
     : total ? 'Resume' : 'Start';
   chainToggle.title = document.getElementById('chain-toggle-label').textContent;
-  document.getElementById('chain-time').textContent = state === 'finished' ? duration(total)
+  document.getElementById('chain-time').textContent = state === 'limit' ? '20h'
+    : state === 'finished' ? duration(total)
     : `${left > 0 ? '' : '+'}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const notice = state === 'finished' ? 'Finished' : state === 'limit' ? '20 hours reached'
     : state === 'over' ? 'Time’s up' : !songTiming && total ? 'Paused' : '';
