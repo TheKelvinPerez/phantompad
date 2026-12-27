@@ -518,7 +518,6 @@ body.dark-mode {
 .song-title-bar #all-notes-btn { width: 28px; padding: 4px; }
 .song-title-bar .back-label { display: none; }
 .song-title-bar .window-controls { grid-column: 4; }
-.song-title-bar :is(#appearance-btn, #menu-btn) { display: none; }
 #song-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #song-set { font-size: 12px; padding: 5px 9px; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #song-toolbar {
@@ -603,6 +602,7 @@ body.dark-mode {
 @media (max-width: 320px) {
   #song-clock-step, #song-clock[data-state="limit"] #song-clock-state { display: none; }
   #song-set { max-width: 75px; }
+  .song-title-bar .window-btn { min-width: 28px; }
 }
 #song-chain:is([data-state="over"], [data-state="limit"]) {
   --lit: var(--warm-accent);

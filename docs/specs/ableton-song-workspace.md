@@ -57,7 +57,8 @@ using it as the foundation for this work. Keep open worktrees separate.
 ### SW-02 · Use Option A and retain Song Chain controls
 
 - The top row shows back, song identity, the current Ableton set picker, and
-  hide. The second row shows the current view with a chevron and the timer
+  the familiar Look and feel, More, and Hide icons. The second row shows the
+  current view with a chevron and the timer
   summary. Keep two rows at the normal 420 px width and the narrow 280 px
   width. Truncate a long title before dropping an essential control. Keep menus
   inside the panel and usable at the supported minimum height.

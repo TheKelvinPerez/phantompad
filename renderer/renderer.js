@@ -712,11 +712,6 @@ function syncSongHeader() {
     : songPanel ? 'Back to live song' : 'Back to Notes');
 }
 
-function openNoteActionsFromSong() {
-  menuBtn.click();
-  Array.from(dropdownMenu.children).find(item => !item.hidden && !item.disabled)?.focus();
-}
-
 function dismissSongMenu(focus = false) {
   songViewMenu.hidden = true;
   songViewButton.setAttribute('aria-expanded', 'false');
@@ -853,9 +848,7 @@ function openSongMenu(focusLast = false) {
     ['Song archive', () => showSongPanel('Song archive')],
     ...(songWorkspace ? [['Rename song…', renameWorkspaceSong]] : []),
     [song ? 'Hide song steps' : 'Show song steps', () => chainSwitch.click()],
-    ...(song ? [['Edit song steps…', () => stepsBtn.click()]] : []),
-    ['More note actions…', openNoteActionsFromSong],
-    ['Window settings…', () => document.getElementById('appearance-btn').click()]
+    ...(song ? [['Edit song steps…', () => stepsBtn.click()]] : [])
   ];
   songViewMenu.replaceChildren();
   let selected;
