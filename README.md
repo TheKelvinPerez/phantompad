@@ -40,6 +40,23 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 Preview renders headings, lists, task lists, tables, quotes, and code blocks.
 Click Edit to return to the source at the original selection. Files stay in Markdown.
 
+### Ableton song workspace
+
+On a Mac with the Music Projects launcher configured, run
+`music-project new-song` to create the next song from the configured Ableton
+starter. Run `music-project open-song <ID>` to open its Beat and PhantomPad
+note. Use `--note-only` to open the note by itself. An installed build with
+document opening support is required for the launcher handoff.
+
+The current view label opens the song menu. Choose **Rename song…**, **History**,
+or **Mix Notes** there. The set button links or opens local Ableton sets and
+keeps the same note across versions. **Show song steps** adds the compact timer.
+Click the countdown to show the full steps and controls.
+
+Keep `00_Project Info/Lyrics.md` and its adjacent `.phantompad-song.json` with
+the Live Project when moving it. The Markdown holds the live lyrics and Archive.
+The local metadata file holds set links, Mix Notes, and saved checkpoints.
+
 ## Install on macOS
 
 Download the Apple Silicon ZIP from [Releases](https://github.com/TheKelvinPerez/phantompad/releases),

@@ -12,12 +12,18 @@ use tauri_plugin_dialog::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
+mod song_workspace;
+use song_workspace::{choose_song_set, open_song_set, rename_song_workspace, save_song_workspace};
+
 const PAD: &str = "pad";
 const ARCHIVE: &str = ".archive";
 const SHORTCUT: &str = "Control+Alt+Shift+P";
 
 #[derive(Default)]
 struct SelectedFile(Mutex<Option<PathBuf>>);
+
+#[derive(Default)]
+struct OpenedFile(Mutex<Option<PathBuf>>);
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +32,7 @@ struct Note {
     file_path: PathBuf,
     content: String,
     outside_library: bool,
+    song_workspace: Option<song_workspace::SongWorkspace>,
 }
 
 // A rename on the same filesystem preserves the inode and creation time.
@@ -410,6 +417,7 @@ async fn create_note(
         file_path,
         content: String::new(),
         outside_library: false,
+        song_workspace: None,
     }))
 }
 
@@ -617,6 +625,7 @@ async fn open_note(
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
     Ok(Some(Note {
         file_id: note_file_id(&file_path),
+        song_workspace: song_workspace::load(&file_path)?,
         file_path,
         content,
         outside_library: false,
@@ -638,10 +647,20 @@ async fn open_file(
     else {
         return Ok(None);
     };
-    let file_path = path.into_path().map_err(|error| error.to_string())?;
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    read_opened_note(window.app_handle(), &selected, path)
+}
+
+fn read_opened_note(
+    app: &AppHandle,
+    selected: &SelectedFile,
+    path: PathBuf,
+) -> Result<Option<Note>, String> {
+    let file_path = path.canonicalize().map_err(|error| error.to_string())?;
     let content = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
+    let song_workspace = song_workspace::load(&file_path)?;
     *selected.0.lock().map_err(|error| error.to_string())? = Some(file_path.clone());
-    let outside_library = notes_folder(window.app_handle())
+    let outside_library = notes_folder(app)
         .and_then(|folder| folder.canonicalize().map_err(|error| error.to_string()))
         .map_or(true, |folder| {
             !file_path
@@ -653,7 +672,21 @@ async fn open_file(
         file_path,
         content,
         outside_library,
+        song_workspace,
     }))
+}
+
+#[tauri::command]
+fn take_opened_file(
+    app: AppHandle,
+    selected: State<'_, SelectedFile>,
+    pending: State<'_, OpenedFile>,
+) -> Result<Option<Note>, String> {
+    let path = pending.0.lock().map_err(|error| error.to_string())?.take();
+    match path {
+        Some(path) => read_opened_note(&app, &selected, path),
+        None => Ok(None),
+    }
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -1186,6 +1219,7 @@ fn main() {
                 .build(),
         )
         .manage(SelectedFile::default())
+        .manage(OpenedFile::default())
         .invoke_handler(tauri::generate_handler![
             list_notes,
             set_archived,
@@ -1200,6 +1234,11 @@ fn main() {
             choose_notes_folder,
             open_note,
             open_file,
+            take_opened_file,
+            open_song_set,
+            choose_song_set,
+            rename_song_workspace,
+            save_song_workspace,
             read_note,
             save_beside,
             save_file,
@@ -1252,6 +1291,18 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => show_pad(app, true),
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                if let Some(path) = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .find(|path| is_note(path) && path.is_file())
+                {
+                    *app.state::<OpenedFile>().0.lock().unwrap() = Some(path);
+                    show_pad(app, true);
+                    let _ = app.emit_to(PAD, "open-document", ());
+                }
+            }
             _ => {}
         });
 }
