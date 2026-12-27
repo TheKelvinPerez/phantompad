@@ -26,14 +26,51 @@ PhantomPad is an independent project and is not affiliated with GhostPad.
 - A macOS panel that follows workspace changes without taking over the active app.
 - Switch between Markdown source and a rendered preview from the top bar.
 - Open and save Markdown or plain text files, including files in an Obsidian vault.
+- Picks up changes other apps make to the open note, and asks before saving when
+  you both changed it.
 - Autosave every two seconds after a file has a saved location.
 - Save, discard, and cancel protection before opening, creating, or quitting a note.
+- An optional song chain for song notes. Choose Show song steps in the menu to see
+  the steps of a song, a timer for the current one, a 20 hour limit, and planned
+  against real time when the song is finished.
 - Light and dark themes, optional dimming, and persistent window bounds.
 - Native system sans serif typography and a dedicated app icon.
 - Launch from Vicinae or another macOS application launcher.
 
 Preview renders headings, lists, task lists, tables, quotes, and code blocks.
 Click Edit to return to the source at the original selection. Files stay in Markdown.
+
+### Ableton song workspace
+
+On a Mac with the Music Projects launcher configured, run
+`music-project new-song` to create the next song from the configured Ableton
+starter. Run `music-project open-song <ID>` to open its Beat and PhantomPad
+note. Use `--note-only` to open the note by itself. An installed build with
+document opening support is required for the launcher handoff.
+
+The current view label opens the song menu.
+
+- Choose **Preview** to read the rendered Markdown, or press **⌘E** to switch
+  between Lyrics and Preview. **Song sheet** and **Cue** are also in the menu.
+- Press **⌘S** or choose **Save now** to record the current lyrics in **History**.
+  Autosave writes the draft as you work. Repeated saves of identical lyrics
+  skip the duplicate History entry.
+- In **History**, open a saved version and select **Compare with previous save**
+  to see what changed when you saved. Use **Compare with live lyrics** to
+  compare against the current draft. To bring back a matching section, select
+  **Restore** for that section and confirm. PhantomPad records a recovery
+  version of your draft first.
+- Put alternate lines and ideas under `## Archive` in Lyrics. **Song archive**
+  shows those lines on their own. **Song sheet** and **Cue** skip them.
+
+The set button links or opens local Ableton sets and keeps the same note across
+versions. **Show song steps** adds the compact timer. Click the countdown to
+show the full steps and controls.
+
+Keep `00_Project Info/Lyrics.md` and its adjacent `.phantompad-song.json` with
+the Live Project when moving it. The Markdown holds the live lyrics and Archive.
+The local metadata file holds set links, Mix Notes, and saved checkpoints.
+For Music Mode notes without a linked Ableton project, History stays on this Mac.
 
 ## Install on macOS
 
@@ -56,8 +93,15 @@ replacing its application bundle.
 | --- | --- |
 | Show or hide the pad | Control + Option + Shift + P |
 | New note | Command + N |
+| Search the Notes library | Command + F |
+| Move through the Notes library and open a note | Up, Down, Return |
 | Open file | Command + O |
-| Save | Command + S |
+| Save now and record changed lyrics in History in Music Mode | Command + S |
+| Toggle Markdown Preview from Write or Lyrics | Command + E |
+| Cue previous line | Up, Left, Control + F |
+| Cue next line | Down, Right, Control + G |
+| Go back from a song view or note | Command + [ |
+| Minimize | Command + M |
 | Quit with unsaved-change protection | Command + Q |
 | Make text and buttons bigger or smaller | Command + Plus, Command + Minus |
 | Return to normal size | Command + 0 |
@@ -91,6 +135,10 @@ always-on-top window and have not been validated.
 Notes stay in the files you choose. Open existing notes where they already live.
 Unsaved notes remain in memory. The Tauri build stores window geometry and
 appearance preferences in its own local storage.
+
+Song steps and times are kept in the same local storage, never in your notes. They
+follow a note when you rename or move it inside PhantomPad. The timer pauses when
+you leave the song, quit, or put your Mac to sleep.
 
 iCloud backup is optional and off by default. Turn it on from the Notes menu
 under iCloud backup. PhantomPad copies your notes into the PhantomPad folder in

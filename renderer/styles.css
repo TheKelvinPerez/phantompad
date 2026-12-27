@@ -256,6 +256,20 @@ body:has(.sheet[open]) #app::after {
   font-size: 12px;
 }
 #external-note button { flex: none; }
+#outside-change {
+  flex: none;
+  max-height: 50%;
+  overflow: auto;
+  margin: 4px 12px 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--sheet);
+  font-size: 13px;
+}
+#outside-change p { margin: 0 0 8px; }
+#outside-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#outside-actions button { flex: 1 0 auto; padding: 7px 12px; }
 #note-name, .name-field {
   width: 100%;
   margin: 5px 0 12px;
@@ -471,4 +485,273 @@ body.dark-mode .sheet .discard { color: #ffa39b; }
 }
 @media (max-width: 250px) {
   .sheet-row { flex-wrap: wrap; }
+}
+
+/* The song chain keeps its own backing so it stays readable when the pad fades. */
+body {
+  --chain: #faf8fdf5;
+  --warm: #fde8bef7;
+  --warm-accent: #7d4a00;
+  --warm-ink: #fff;
+}
+body.dark-mode {
+  --chain: #1e1d26f5;
+  --warm: #422d10f7;
+  --warm-accent: #f6c667;
+  --warm-ink: #2a1b02;
+}
+#song-chain {
+  --lit: var(--accent);
+  flex: none;
+  padding: 5px 12px 3px;
+  border-block: 1px solid var(--line);
+  background: var(--chain);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#song-chain.collapsed { display: none; }
+.title-bar.song-title-bar {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.song-title-bar #all-notes-btn { width: 28px; padding: 4px; }
+.song-title-bar .back-label { display: none; }
+.song-title-bar .window-controls { grid-column: 4; }
+#song-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#song-set { font-size: 12px; padding: 5px 9px; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#song-toolbar {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--line);
+}
+#song-toolbar > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 6px;
+  background: transparent;
+  white-space: nowrap;
+}
+#song-toolbar > button:hover { background: var(--hover); }
+#song-view { font-size: 13px; font-weight: 650; }
+:is(#song-view, #song-clock, #song-set)::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: -2px 2px 0 3px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  display: inline-block;
+  transform: rotate(45deg);
+  flex: none;
+}
+#song-clock { min-width: 0; color: var(--secondary); font-size: 11px; }
+#song-clock:is([data-state="over"], [data-state="limit"]) { color: var(--warm-accent); }
+#song-clock-step { overflow: hidden; text-overflow: ellipsis; }
+#song-clock-time { font-variant-numeric: tabular-nums; }
+#song-view-menu {
+  display: grid;
+  top: 100%;
+  right: auto;
+  left: 12px;
+  width: min(230px, calc(100% - 24px));
+  max-height: calc(100dvh - 92px);
+  overflow: auto;
+}
+#song-view-menu .menu-button[aria-current] { background: var(--control); color: var(--accent); }
+#song-view-menu .menu-button[aria-current]::after { content: "✓"; margin-left: auto; }
+#song-progress { display: flex; flex: none; gap: 2px; height: 3px; margin-inline: 15px; }
+#song-progress span { flex: 1; background: var(--line); }
+#song-progress .done { background: var(--muted); }
+#song-progress .current { background: var(--accent); }
+#song-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+#song-page:focus { outline: none; }
+.song-link-error { margin: 0; padding: 8px 12px; color: var(--secondary); background: var(--control); font-size: 12px; }
+#song-page > :first-child { margin-top: 0; }
+#song-page pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.song-checkpoint { display: block; width: 100%; margin-bottom: 8px; text-align: left; }
+.song-checkpoint small, .mix-entry small {
+  display: block;
+  color: var(--secondary);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.song-set-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.song-set-row .song-checkpoint { width: auto; flex: 1 1 118px; margin: 0; }
+#song-page .diff-added, #song-page .diff-removed, #song-page .diff-context {
+  margin: 3px 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.diff-added { border-left: 2px solid var(--accent); background: var(--control); }
+.diff-removed { border-left: 2px solid var(--muted); text-decoration: line-through; }
+#song-page section + section { margin-top: 16px; }
+.mix-summary, .mix-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mix-summary { justify-content: space-between; }
+.mix-summary [aria-pressed="true"] { color: var(--accent); background: var(--hover); }
+.mix-actions { margin-top: 15px; }
+.mix-entry { display: flex; align-items: flex-start; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mix-entry input { accent-color: var(--accent); }
+#mix-entry-text { width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--control); }
+@media (max-width: 320px) {
+  #song-clock-step, #song-clock[data-state="limit"] #song-clock-state { display: none; }
+  #song-set { max-width: 75px; }
+  .song-title-bar .window-btn { min-width: 28px; }
+}
+#song-chain:is([data-state="over"], [data-state="limit"]) {
+  --lit: var(--warm-accent);
+  background: var(--warm);
+}
+.chain-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 36px; }
+.chain-now button { flex: none; height: 32px; padding: 0 11px; font-size: 13px; font-weight: 620; white-space: nowrap; }
+#chain-toggle { display: flex; align-items: center; gap: 6px; margin-right: 4px; }
+#chain-toggle .icon { width: 13px; height: 13px; }
+#song-chain[data-timer="running"] .chain-play,
+#song-chain:not([data-timer="running"]) .chain-pause { display: none; }
+.chain-clock { flex: 1 1 84px; min-width: 0; }
+#chain-time { display: block; font-size: 22px; font-weight: 650; line-height: 22px; font-variant-numeric: tabular-nums; }
+.chain-clock small { display: flex; overflow: hidden; color: var(--secondary); font-size: 11px; line-height: 13px; white-space: nowrap; }
+.chain-clock small span:not(:empty) ~ span:not(:empty)::before { content: " · "; white-space: pre; }
+#chain-notice { flex: none; color: var(--ink); font-weight: 650; }
+#chain-name { overflow: hidden; text-overflow: ellipsis; }
+#chain-total { flex: none; }
+#song-chain[data-timer="paused"]:not([data-state="finished"]) #chain-time { opacity: .5; }
+#song-chain[data-state="finished"] .chain-now::before {
+  content: "✓";
+  width: 32px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 32px;
+  text-align: center;
+}
+#song-chain[data-state="finished"] #chain-next,
+#song-chain[data-state="working"]:not([data-timer="running"]) #chain-toggle {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+#song-chain:is([data-state="over"], [data-state="limit"]) :is(#chain-time, #chain-notice) { color: var(--lit); }
+#song-chain:is([data-state="over"], [data-state="limit"]) #chain-next { background: var(--lit); color: var(--warm-ink); }
+#song-chain:is([data-state="over"], [data-state="limit"]) #chain-toggle { padding: 0 9px; }
+#song-chain:is([data-state="over"], [data-state="limit"]) #chain-toggle-label,
+#song-chain[data-state="limit"] :is(#chain-name, #chain-total),
+#song-chain[data-state="over"]:not(.compact) #chain-name,
+#song-chain[data-state="over"].compact #chain-total { display: none; }
+
+#chain-steps { display: flex; margin: 0 -2px; padding: 0; overflow: hidden; list-style: none; }
+#chain-steps li { position: relative; display: flex; flex: 1 0 auto; }
+/* Each step draws the line on both sides of its own dot. */
+#chain-steps li::before, #chain-steps li::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 0;
+  width: calc(50% - 5px);
+  height: 1.5px;
+  background: var(--muted);
+  opacity: .6;
+}
+#chain-steps li::after { left: calc(50% + 5px); }
+#chain-steps li:first-child::before, #chain-steps li:last-child::after { display: none; }
+#chain-steps button {
+  position: relative;
+  width: 100%;
+  padding: 3px 7px 4px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 11px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+#chain-steps button::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 0 auto;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 7px;
+}
+#chain-steps button:hover:not(:disabled) { background: var(--hover); }
+#chain-steps button:disabled { opacity: 1; }
+#chain-steps button.worked::before { content: "✓"; border-color: transparent; background: var(--hover); color: var(--ink); }
+#chain-steps button[aria-current] { background: var(--hover); color: var(--ink); font-weight: 650; }
+#chain-steps button[aria-current]::before { border-color: var(--lit); background: var(--lit); }
+.compact #chain-steps span { display: none; }
+.compact #chain-steps button { padding-bottom: 6px; }
+
+.times-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.times-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 6px 0; }
+.times-list li > span + span { color: var(--secondary); font-variant-numeric: tabular-nums; }
+.times-list div { position: relative; grid-column: 1 / -1; height: 6px; }
+.times-list i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+.times-list .plan { background: var(--hover); }
+.times-list .real { background: var(--accent); }
+.times-list strong { color: var(--ink); font-weight: 650; }
+/* Past the plan, a gap in the bar marks where the planned time ended. */
+.times-list .over .plan { z-index: 1; border-right: 2px solid var(--sheet); border-radius: 0; background: none; }
+.times-list .over .real { background: var(--warm-accent); }
+.times-list .over strong { color: var(--warm-accent); }
+.slowest-step { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--control); }
+.sheet .slowest-step p { margin: 0; color: var(--ink); font-size: 13px; }
+.slowest-step button { width: 100%; margin-top: 10px; }
+#parts-list span { min-width: 0; }
+#parts-list small { display: block; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.steps-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.steps-list li { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; color: var(--secondary); font-size: 12px; }
+.sheet .steps-list button { flex: none; width: 28px; margin: 0; padding: 7px 0; }
+.sheet .steps-list .name-field { flex: 1; min-width: 0; margin: 0; padding: 7px 9px; color: var(--ink); font-size: 14px; }
+.sheet .steps-list .name-field[type="number"] { flex: 0 0 58px; }
+
+/* A small pad shortens the chain so the lyrics keep the room. */
+@media (max-width: 380px) {
+  #chain-toggle-label { display: none; }
+  #chain-toggle { padding: 0 9px; }
+  .chain-now :is(#chain-more, #chain-next) { padding: 0 9px; font-size: 0; }
+  .chain-now button[data-short]::after { content: attr(data-short); font-size: 12px; }
+  .chain-clock { flex-basis: 70px; }
+  #song-chain[data-state="limit"] #chain-notice { font-size: 0; }
+  #song-chain[data-state="limit"] #chain-notice::after { content: "20h reached"; font-size: 11px; }
+  .steps-list li { flex-wrap: wrap; margin-bottom: 14px; }
+  .sheet .steps-list .name-field:not([type="number"]) { order: -1; flex-basis: 100%; }
+  .sheet .steps-list button:last-child { margin-left: auto; }
+}
+@media (max-height: 360px) {
+  #song-chain { padding: 2px 10px 0; }
+  .chain-now { min-height: 32px; }
+  .chain-now button { height: 28px; }
+  #chain-time { font-size: 18px; line-height: 18px; }
+  #chain-steps { gap: 3px; margin: 0; }
+  #chain-steps li { flex: 1; }
+  #chain-steps li::before, #chain-steps li::after, #chain-steps span { display: none; }
+  #chain-steps button { padding: 4px 0; background: transparent; }
+  #chain-steps button::before, #chain-steps button.worked::before { content: ""; width: 100%; height: 4px; border: 0; border-radius: 2px; background: var(--hover); }
+  #chain-steps button.worked::before { background: var(--muted); }
+  #chain-steps button[aria-current]::before { background: var(--lit); }
+  #app:has(#song-chain:not([hidden])) .title-bar { min-height: 0; padding-block: 2px; row-gap: 2px; }
+  #app:has(#song-chain:not([hidden])) .view-switch button { padding-block: 2px; }
+  #app:has(#song-chain:not([hidden])):has(#cue-actions:not([hidden])) #song-sections { display: none; }
+  #app:has(#song-chain:not([hidden])) .status-bar {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--sheet);
+    pointer-events: none;
+  }
+  #app:has(#song-chain:not([hidden])) :is(.status-bar:not(.unsaved), .status-meta) { display: none; }
 }

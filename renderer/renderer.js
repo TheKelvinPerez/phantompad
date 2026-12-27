@@ -12,6 +12,10 @@ let dimWhenUnfocused = true;
 let isWindowFocused = document.hasFocus();
 let pendingSave = null;
 let changingFile = false;
+// What the open note's file held when PhantomPad last read or wrote it.
+let diskContent = null;
+let outsideChange = null;
+let resolvingChange = false;
 let isPreview = false;
 let musicEnabled = false;
 let musicView = '';
@@ -36,6 +40,7 @@ const noteList = document.getElementById('note-list');
 const search = document.getElementById('note-search');
 const folderFilters = document.getElementById('folder-filters');
 let libraryNotes = [];
+let libraryFolder = '';
 let libraryView = 'notes';
 let activeFolder = '';
 let visibleNotes = [];
@@ -58,6 +63,8 @@ const songSections = document.getElementById('song-sections');
 const songLyrics = document.getElementById('song-lyrics');
 const cueActions = document.getElementById('cue-actions');
 const cueBack = document.getElementById('cue-back');
+const chainSwitch = document.getElementById('chain-switch');
+const stepsBtn = document.getElementById('steps-btn');
 const cueNext = document.getElementById('cue-next');
 const lyricCommands = document.getElementById('lyric-commands');
 const lyricLabels = [
@@ -292,12 +299,17 @@ function fileName(filePath) {
   return parts[parts.length - 1];
 }
 
-function updateStatus() {
+function updateFileStatus() {
   if (hasUnsavedChanges) {
     statusFile.textContent = currentFilePath ? 'Unsaved changes •' : 'Unsaved note •';
   } else {
     statusFile.textContent = currentFilePath ? '● Saved' : 'New note';
   }
+  statusBar.classList.toggle('unsaved', hasUnsavedChanges);
+}
+
+function updateStatus() {
+  updateFileStatus();
   const text = editor.value;
   if (isPreview) void refreshPreview();
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -322,8 +334,8 @@ async function refreshPreview() {
 editModeBtn.addEventListener('click', () => {
   if (!isPreview && !musicView) return;
   musicView = '';
-  syncMusicControls();
   isPreview = false;
+  syncMusicControls();
   preview.hidden = true;
   editor.hidden = false;
   previewModeBtn.setAttribute('aria-pressed', 'false');
@@ -333,15 +345,15 @@ editModeBtn.addEventListener('click', () => {
 });
 
 previewModeBtn.addEventListener('click', async () => {
-  if (isPreview) return;
   if (musicView) editModeBtn.click();
   lyricCommands.hidden = true;
+  if (!isPreview) editorScroll = editor.scrollTop;
   isPreview = true;
-  editorScroll = editor.scrollTop;
   editor.hidden = true;
   preview.hidden = false;
   previewModeBtn.setAttribute('aria-pressed', 'true');
   editModeBtn.setAttribute('aria-pressed', 'false');
+  syncSongHeader();
   await refreshPreview();
 });
 
@@ -373,23 +385,24 @@ function migrateRelocatedMusicPreference({ previousPath, filePath, fileId }) {
 }
 
 function syncMusicControls() {
-  musicToggle.hidden = !library.hidden;
+  musicToggle.hidden = !library.hidden || Boolean(songWorkspace);
   musicToggle.textContent = musicEnabled ? 'Disable Music Mode' : 'Enable Music Mode';
   musicToggle.setAttribute('aria-pressed', String(musicEnabled));
-  previewModeBtn.hidden = musicEnabled;
   songModeBtn.hidden = cueModeBtn.hidden = !musicEnabled;
   songModeBtn.setAttribute('aria-pressed', String(musicView === 'sheet'));
   cueModeBtn.setAttribute('aria-pressed', String(musicView === 'cue'));
-  musicReader.hidden = !musicView;
+  musicReader.hidden = !musicView || Boolean(songPanel);
   editor.classList[musicEnabled ? 'add' : 'remove']('lyric-editor');
+  syncSongHeader();
 }
 
-function readLyricSections() {
-  const sections = [{ name: 'Lyrics', lines: [] }];
+function readLyricSections(source = editor.value, archives = false) {
+  const sections = [{ name: 'Lyrics', lines: [], start: 0 }];
+  let section = sections[0];
   let fence = '';
   let inArchive = false;
   let hasArchive = false;
-  for (const line of editor.value.split(/\r?\n/)) {
+  for (const [index, line] of source.split(/\r?\n/).entries()) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (!fence && marker) fence = marker[1];
     else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
@@ -401,15 +414,19 @@ function readLyricSections() {
         new RegExp(`^${name}(?: \\d+)?$`, 'i').test(label))) {
         // Pasted Markdown can contain headings at any level. Bracket labels
         // still let a draft resume lyrics after its Archive.
-        if (inArchive && heading) continue;
+        if (inArchive && heading && !/^archive(?: \d+)?$/i.test(heading[2])) {
+          section.lines.push(line);
+          continue;
+        }
         const name = heading?.[2] ?? label;
         inArchive = /^archive(?: \d+)?$/i.test(name);
+        section = { name, lines: [], start: index + 1 };
         if (inArchive) hasArchive = true;
-        else sections.push({ name, lines: [] });
+        if (!inArchive || archives) sections.push(section);
         continue;
       }
     }
-    if (!inArchive) sections.at(-1).lines.push(line);
+    section.lines.push(line);
   }
   if ((sections.length > 1 || hasArchive) && !sections[0].lines.join('').trim()) {
     sections.shift();
@@ -507,11 +524,13 @@ function openMusicView(view) {
   cueActions.hidden = view !== 'cue';
   renderMusic();
   songLyrics.scrollTop = 0;
-  if (view === 'sheet') songLyrics.focus();
+  songLyrics.focus({ preventScroll: true });
 }
 
-musicToggle.addEventListener('click', () => {
+musicToggle.addEventListener('click', async () => {
   if (!library.hidden) return;
+  if (songTiming) await pauseSong();
+  if (songPanel) chooseLyricView('');
   musicEnabled = !musicEnabled;
   if (currentFilePath) {
     const key = currentFileId ? `music-mode-id:${currentFileId}` : `music-mode:${currentFilePath}`;
@@ -520,6 +539,7 @@ musicToggle.addEventListener('click', () => {
   if (isPreview || musicView) editModeBtn.click();
   lyricCommands.hidden = true;
   syncMusicControls();
+  loadSong();
   dropdownMenu.classList.remove('show');
   menuBtn.setAttribute('aria-expanded', 'false');
   editor.focus();
@@ -644,6 +664,1192 @@ preview.addEventListener('click', async event => {
 });
 
 // ---------------------------------------------------------------------------
+// Song chain
+// ---------------------------------------------------------------------------
+
+const MINUTE = 60 * 1000;
+const SONG_LIMIT = 20 * 60 * MINUTE;
+const chain = document.getElementById('song-chain');
+const chainToggle = document.getElementById('chain-toggle');
+const chainSteps = document.getElementById('chain-steps');
+const chainMore = document.getElementById('chain-more');
+const chainNext = document.getElementById('chain-next');
+const timesSheet = document.getElementById('times-sheet');
+const partsSheet = document.getElementById('parts-sheet');
+const stepsSheet = document.getElementById('steps-sheet');
+const songToolbar = document.getElementById('song-toolbar');
+const songTitle = document.getElementById('song-title');
+const songSet = document.getElementById('song-set');
+const songViewButton = document.getElementById('song-view');
+const songViewMenu = document.getElementById('song-view-menu');
+const songClock = document.getElementById('song-clock');
+const songProgress = document.getElementById('song-progress');
+const songPage = document.getElementById('song-page');
+let songPanel = '';
+let checkpointPreview = null;
+let chainExpanded = false;
+let songWorkspace = null;
+let activeSongSet = null;
+let workspaceSaving = null;
+let beforeSongSets = '';
+let beforeHistory = '';
+let workspaceError = '';
+let checkpointComparison = '';
+let mixOpenOnly = false;
+
+function syncSongHeader() {
+  const visible = library.hidden && musicEnabled;
+  songToolbar.hidden = !visible;
+  songTitle.hidden = !visible;
+  songSet.hidden = !visible || !songWorkspace;
+  document.getElementById('title-bar').classList.toggle('song-title-bar', visible);
+  viewSwitch.hidden = !library.hidden || visible;
+  if (!visible) return;
+  songTitle.textContent = songWorkspace
+    ? [songWorkspace.id, songWorkspace.title].filter(Boolean).join(' · ')
+    : fileName(currentFilePath).replace(/\.md$/i, '');
+  songTitle.title = songTitle.textContent;
+  songSet.textContent = activeSongSet?.label ?? 'Ableton sets';
+  songViewButton.textContent = songPanel || (musicView === 'cue' ? 'Cue'
+    : musicView === 'sheet' ? 'Song sheet' : isPreview ? 'Preview' : 'Lyrics');
+  allNotesBtn.setAttribute('aria-label', checkpointPreview ? 'Back to History'
+    : songPanel ? 'Back to live song' : 'Back to Notes');
+}
+
+function dismissSongMenu(focus = false) {
+  songViewMenu.hidden = true;
+  songViewButton.setAttribute('aria-expanded', 'false');
+  if (focus) songViewButton.focus({ preventScroll: true });
+}
+
+function songAction(label, action, className = '') {
+  const button = document.createElement('button');
+  Object.assign(button, { type: 'button', textContent: label, className });
+  button.addEventListener('click', action);
+  return button;
+}
+
+function showSongPanel(view) {
+  workspaceError = '';
+  if (view === 'History' && songPanel !== 'History') beforeHistory = songPanel;
+  if (view === 'Mix Notes') beforeHistory = '';
+  songPanel = view;
+  checkpointPreview = null;
+  checkpointComparison = '';
+  songPage.hidden = false;
+  editor.hidden = preview.hidden = musicReader.hidden = lyricCommands.hidden = true;
+  renderSongPage();
+  syncSongHeader();
+  songPage.focus({ preventScroll: true });
+}
+
+function renderSongPage() {
+  songPage.replaceChildren();
+  if (songPanel === 'Ableton sets') {
+    renderSongSets();
+    return;
+  }
+  if (songPanel === 'Mix Notes') {
+    renderMixPage();
+    return;
+  }
+  if (songPanel === 'Song archive') {
+    const ideas = document.createElement('pre');
+    ideas.textContent = readLyricSections(editor.value, true)
+      .filter(section => /^archive(?: \d+)?$/i.test(section.name))
+      .map(section => section.lines.join('\n').trim()).filter(Boolean).join('\n\n');
+    songPage.append(ideas.textContent ? ideas : songMessage('No ideas in Archive yet.'));
+    return;
+  }
+  const checkpoints = songCheckpoints();
+  if (checkpointPreview) {
+    renderCheckpoint(checkpointPreview, checkpoints);
+  } else if (checkpoints.length) {
+    for (const snapshot of [...checkpoints].reverse()) {
+      const row = songAction(snapshot.name, () => {
+        checkpointPreview = snapshot;
+        checkpointComparison = '';
+        renderSongPage();
+        syncSongHeader();
+        songPage.focus({ preventScroll: true });
+      }, 'song-checkpoint');
+      const detail = document.createElement('small');
+      const linked = songWorkspace?.sets?.find(set => set.id === snapshot.setId);
+      detail.textContent = [snapshot.recovery ? 'Recovery checkpoint' : snapshot.entries ? 'Lyrics + Mix Notes' : 'Lyrics',
+        linked?.label, snapshot.savedAt ? new Date(snapshot.savedAt).toLocaleString() : '']
+        .filter(Boolean).join(' · ');
+      row.append(detail);
+      songPage.append(row);
+    }
+  } else {
+    songPage.append(songMessage('Press ⌘S to save your first lyric version.'));
+  }
+  if (!checkpointPreview && songWorkspace) {
+    songPage.append(songAction('Save checkpoint', () => nameCheckpoint(false), 'primary'));
+  }
+}
+
+function songMessage(text) {
+  const message = document.createElement('p');
+  message.textContent = text;
+  return message;
+}
+
+function leaveSongPanel() {
+  if (checkpointComparison) {
+    checkpointComparison = '';
+    renderSongPage();
+    songPage.focus({ preventScroll: true });
+    return;
+  }
+  if (checkpointPreview) {
+    checkpointPreview = null;
+    renderSongPage();
+    syncSongHeader();
+    songPage.focus({ preventScroll: true });
+    return;
+  }
+  if (songPanel === 'Ableton sets' && beforeSongSets) {
+    showSongPanel(beforeSongSets);
+    return;
+  }
+  if (songPanel === 'History' && beforeHistory) {
+    const origin = beforeHistory;
+    beforeHistory = '';
+    showSongPanel(origin);
+    return;
+  }
+  songPanel = '';
+  songPage.hidden = true;
+  syncMusicControls();
+  editor.hidden = isPreview || Boolean(musicView);
+  preview.hidden = !isPreview;
+  (musicView ? songLyrics : isPreview ? preview : editor).focus({ preventScroll: true });
+}
+
+function chooseLyricView(view) {
+  songPanel = '';
+  checkpointPreview = null;
+  songPage.hidden = true;
+  if (view === 'preview') return previewModeBtn.click();
+  if (view) openMusicView(view);
+  else if (musicView || isPreview) editModeBtn.click();
+  else {
+    editor.hidden = false;
+    syncSongHeader();
+    editor.focus({ preventScroll: true });
+  }
+}
+
+function openSongMenu(focusLast = false) {
+  if (!songViewMenu.hidden) return dismissSongMenu(true);
+  const actions = [
+    ['Lyrics', () => chooseLyricView('')],
+    ['Preview', () => chooseLyricView('preview')],
+    ['Song sheet', () => chooseLyricView('sheet')],
+    ['Cue', () => chooseLyricView('cue')],
+    ...(songWorkspace ? [['Mix Notes', () => showSongPanel('Mix Notes')]] : []),
+    ['History', () => showSongPanel('History')],
+    ...(songWorkspace ? [['Save checkpoint…', () => nameCheckpoint(songPanel === 'Mix Notes')]] : []),
+    ['Song archive', () => showSongPanel('Song archive')],
+    ...(songWorkspace ? [['Rename song…', renameWorkspaceSong]] : []),
+    [song ? 'Hide song steps' : 'Show song steps', () => chainSwitch.click()],
+    ...(song ? [['Edit song steps…', () => stepsBtn.click()]] : [])
+  ];
+  songViewMenu.replaceChildren();
+  let selected;
+  for (const [label, action] of actions) {
+    const item = songAction(label, event => {
+      event?.stopPropagation();
+      dismissSongMenu(true);
+      return action();
+    }, 'menu-button');
+    item.setAttribute('role', 'menuitem');
+    item.tabIndex = -1;
+    if (label === songViewButton.textContent) {
+      item.setAttribute('aria-current', 'page');
+      selected = item;
+    }
+    songViewMenu.append(item);
+  }
+  songViewMenu.hidden = false;
+  songViewButton.setAttribute('aria-expanded', 'true');
+  (focusLast ? Array.from(songViewMenu.children).at(-1)
+    : selected ?? songViewMenu.firstElementChild).focus();
+}
+
+songViewButton.addEventListener('click', () => openSongMenu());
+songViewButton.addEventListener('keydown', event => {
+  if ((!songPanel && musicView === 'cue')
+    || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  openSongMenu(event.key === 'ArrowUp');
+});
+songViewMenu.addEventListener('keydown', event => {
+  const items = Array.from(songViewMenu.children);
+  const index = items.indexOf(event.target);
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  if (event.key === 'Tab') {
+    dismissSongMenu(true);
+  } else if (step || ['Home', 'End', 'Escape'].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') dismissSongMenu(true);
+    else items[step ? (index + step + items.length) % items.length
+      : event.key === 'Home' ? 0 : items.length - 1].focus();
+  }
+});
+songClock.addEventListener('click', () => {
+  chainExpanded = !chainExpanded;
+  syncChainDisclosure();
+  fitChain();
+});
+songClock.addEventListener('mousedown', event => event.preventDefault());
+document.addEventListener('pointerdown', event => {
+  if (!songViewMenu.hidden && !songViewMenu.contains(event.target)
+    && !songViewButton.contains(event.target)) dismissSongMenu();
+});
+
+function renameWorkspaceSong() {
+  const sheet = document.getElementById('song-rename-sheet');
+  const input = document.getElementById('song-rename-input');
+  const stillOpen = songDialogTarget();
+  document.getElementById('song-rename-id').textContent = `Song ID · ${songWorkspace.id}`;
+  input.value = songWorkspace.title;
+  sheet.returnValue = '';
+  sheet.addEventListener('close', async () => {
+    if (sheet.returnValue !== 'rename' || changingFile || !stillOpen()) return;
+    changingFile = true;
+    try {
+      if (pendingSave && !await pendingSave) return;
+      if (hasUnsavedChanges && !await saveFile()) return;
+      const previousPath = currentFilePath;
+      const result = await window.padAPI.renameSongWorkspace(input.value.trim());
+      songWorkspace = result.songWorkspace;
+      currentFilePath = result.filePath;
+      currentFileId = result.fileId;
+      noteRelocated({ ...result, previousPath });
+      syncSongHeader();
+    } catch (error) {
+      await window.padAPI.showError(`Could not rename the song: ${error.message ?? error}`);
+    } finally {
+      changingFile = false;
+    }
+  }, { once: true });
+  sheet.showModal();
+  input.select();
+}
+
+function songDialogTarget() {
+  const path = currentFilePath;
+  const id = songWorkspace?.id;
+  return () => currentFilePath === path && songWorkspace?.id === id;
+}
+
+function saveWorkspace(patch) {
+  if (!songWorkspace || workspaceSaving) return false;
+  const path = currentFilePath;
+  const next = { ...songWorkspace, ...patch };
+  workspaceSaving = Promise.resolve().then(async () => {
+    try {
+      const saved = await window.padAPI.saveSongWorkspace(next);
+      if (path !== currentFilePath) return false;
+      songWorkspace = saved;
+      activeSongSet = saved.sets.find(set => set.id === activeSongSet?.id) ?? null;
+      return true;
+    } catch (error) {
+      if (path === currentFilePath) await window.padAPI.showError(
+        `Could not save the song: ${error.message ?? error}`);
+      return false;
+    } finally {
+      workspaceSaving = null;
+    }
+  });
+  return workspaceSaving;
+}
+
+songSet.addEventListener('click', () => {
+  if (songPanel === 'Ableton sets') return leaveSongPanel();
+  beforeSongSets = songPanel;
+  showSongPanel('Ableton sets');
+});
+
+function renderSongSets() {
+  const heading = document.createElement('h2');
+  heading.textContent = 'Ableton sets';
+  songPage.append(heading, songMessage('Each set opens this song note.'));
+  if (workspaceError) {
+    const error = songMessage(workspaceError);
+    error.setAttribute('role', 'status');
+    songPage.append(error);
+  }
+  for (const set of songWorkspace.sets) {
+    const row = document.createElement('div');
+    row.className = 'song-set-row';
+    const active = set.id === activeSongSet?.id;
+    const open = songAction(`${set.label}${active ? ' · Current' : ''}`,
+      () => switchSongSet(set), 'song-checkpoint');
+    open.title = fileName(set.path);
+    row.append(open, songAction('Relink…', () => linkSongSet(set)));
+    const snapshot = songWorkspace.checkpoints?.find(item => item.id === set.checkpointId);
+    if (snapshot) row.append(songAction(`View ${snapshot.name}`, () => {
+      showSongPanel('History');
+      checkpointPreview = snapshot;
+      renderSongPage();
+      syncSongHeader();
+    }));
+    songPage.append(row);
+  }
+  songPage.append(songAction('Link a set…', () => linkSongSet(), 'primary'));
+}
+
+async function switchSongSet(set) {
+  if (changingFile || workspaceSaving) return;
+  changingFile = true;
+  try {
+    if (pendingSave && !await pendingSave) return;
+    if (hasUnsavedChanges && !await saveFile()) return;
+    await window.padAPI.openSongSet(set.id);
+    activeSongSet = set;
+    if (set.role === 'mix') showSongPanel('Mix Notes');
+    else chooseLyricView(set.role === 'vocals' ? 'cue' : '');
+    syncSongHeader();
+  } catch (error) {
+    workspaceError = `${error.message ?? error} Retry or relink the set.`;
+    renderSongPage();
+  } finally {
+    changingFile = false;
+  }
+}
+
+async function linkSongSet(previous) {
+  if (changingFile || workspaceSaving) return;
+  const current = currentFilePath;
+  try {
+    const path = await window.padAPI.chooseSongSet();
+    if (!path || current !== currentFilePath) return;
+    const sheet = document.getElementById('song-set-sheet');
+    const label = document.getElementById('song-set-label');
+    const role = document.getElementById('song-set-role');
+    document.getElementById('song-set-path').textContent = fileName(path);
+    label.value = previous?.label ?? fileName(path).replace(/\.als$/i, '');
+    role.value = previous?.role ?? 'mix';
+    sheet.returnValue = '';
+    sheet.addEventListener('close', async () => {
+      if (sheet.returnValue !== 'link' || current !== currentFilePath || !label.value.trim()) return;
+      const set = { ...previous, id: previous?.id ?? crypto.randomUUID(),
+        label: label.value.trim(), role: role.value, path };
+      const sets = previous ? songWorkspace.sets.map(item => item.id === previous.id ? set : item)
+        : [...songWorkspace.sets, set];
+      if (await saveWorkspace({ sets })) {
+        workspaceError = '';
+        renderSongPage();
+      }
+    }, { once: true });
+    sheet.showModal();
+    label.select();
+  } catch (error) {
+    workspaceError = String(error.message ?? error);
+    renderSongPage();
+  }
+}
+
+function makeCheckpoint(name, details = {}) {
+  return {
+    id: crypto.randomUUID(), name, lyrics: editor.value, savedAt: Date.now(),
+    recovery: false, setId: null, entries: null, ...details
+  };
+}
+
+const songHistoryKey = () => `song-history:${currentFileId ?? currentFilePath}`;
+
+function songCheckpoints() {
+  return songWorkspace ? songWorkspace.checkpoints ?? []
+    : JSON.parse(localStorage.getItem(songHistoryKey())) ?? [];
+}
+
+async function saveSongCheckpoints(checkpoints) {
+  if (songWorkspace) return saveWorkspace({ checkpoints });
+  try {
+    localStorage.setItem(songHistoryKey(), JSON.stringify(checkpoints));
+    return true;
+  } catch (error) {
+    await window.padAPI.showError(`Could not add to song History: ${error.message ?? error}`);
+    return false;
+  }
+}
+
+async function checkpointSavedLyrics(content) {
+  while (workspaceSaving) await workspaceSaving;
+  const checkpoints = songCheckpoints();
+  if (checkpoints.findLast(item => !item.recovery)?.lyrics === content) return true;
+  const snapshot = makeCheckpoint('Saved lyrics', {
+    lyrics: content, setId: activeSongSet?.id ?? null
+  });
+  const saved = await saveSongCheckpoints([...checkpoints, snapshot]);
+  if (saved && songPanel === 'History' && !checkpointPreview) renderSongPage();
+  return saved;
+}
+
+function nameCheckpoint(mix, draft = null) {
+  if (!songWorkspace || workspaceSaving) return;
+  const sheet = document.getElementById('checkpoint-sheet');
+  const input = document.getElementById('checkpoint-name');
+  const pick = document.getElementById('checkpoint-set');
+  const title = document.getElementById('checkpoint-sheet-title');
+  const stillOpen = songDialogTarget();
+  title.textContent = mix ? 'Save mix checkpoint' : 'Save lyric checkpoint';
+  input.value = draft?.name ?? '';
+  pick.replaceChildren();
+  const eligible = mix ? songWorkspace.sets.filter(set => set.role === 'mix') : songWorkspace.sets;
+  const defaultSet = mix ? { id: '', label: 'Choose a mix set' } : { id: '', label: 'No linked set' };
+  for (const set of [defaultSet, ...eligible]) {
+    const option = document.createElement('option');
+    option.value = set.id;
+    option.textContent = set.label;
+    pick.append(option);
+  }
+  if (mix && !eligible.length) {
+    void window.padAPI.showError('Link a mix set before saving a mix checkpoint.');
+    return;
+  }
+  pick.value = draft?.setId ?? (mix && activeSongSet?.role === 'mix' ? activeSongSet.id : '');
+  pick.required = mix;
+  sheet.returnValue = '';
+  sheet.addEventListener('close', async () => {
+    const name = input.value.trim();
+    if (sheet.returnValue !== 'save' || !name || !stillOpen()) return;
+    if (mix && !eligible.some(set => set.id === pick.value)) {
+      nameCheckpoint(mix, { name });
+      return;
+    }
+    const snapshot = makeCheckpoint(name, { setId: pick.value || null,
+      entries: mix ? songWorkspace.entries : null });
+    const sets = songWorkspace.sets.map(set => set.id === snapshot.setId
+      ? { ...set, checkpointId: snapshot.id } : set);
+    if (await saveWorkspace({ sets, checkpoints: [...songWorkspace.checkpoints, snapshot] })) {
+      showSongPanel('History');
+    } else if (stillOpen()) nameCheckpoint(mix, { name, setId: pick.value });
+  }, { once: true });
+  sheet.showModal();
+  input.focus();
+}
+
+function renderCheckpoint(snapshot, checkpoints) {
+  const index = checkpoints.findIndex(item => item === snapshot || (snapshot.id && item.id === snapshot.id));
+  const previous = index > 0 && checkpoints.slice(0, index).findLast(item =>
+    !item.recovery && item.lyrics !== snapshot.lyrics);
+  const compareWith = (label, mode) => songAction(label, () => {
+    checkpointComparison = mode;
+    renderSongPage();
+    songPage.focus({ preventScroll: true });
+  });
+  const heading = document.createElement('h2');
+  heading.textContent = snapshot.name;
+  songPage.append(heading);
+  if (checkpointComparison === 'previous' && previous) {
+    songPage.append(songMessage('Previous save → This save'));
+    renderCheckpointDiff(previous.lyrics, snapshot.lyrics);
+    return;
+  }
+  if (checkpointComparison === 'live') {
+    songPage.append(songMessage('Saved checkpoint → Current draft'));
+    if (snapshot.lyrics === editor.value) {
+      songPage.append(songMessage('The current draft matches this save.'));
+      if (previous) songPage.append(compareWith('Compare with previous save', 'previous'));
+    }
+    renderCheckpointDiff(snapshot.lyrics, editor.value, true);
+    return;
+  }
+  const lyrics = document.createElement('pre');
+  lyrics.textContent = snapshot.lyrics;
+  songPage.append(songMessage('Saved checkpoint · Read only'), lyrics);
+  if (previous) songPage.append(compareWith('Compare with previous save', 'previous'));
+  songPage.append(compareWith('Compare with live lyrics', 'live'));
+  if (snapshot.entries) {
+    const mixHeading = document.createElement('h3');
+    mixHeading.textContent = 'Saved Mix Notes';
+    songPage.append(mixHeading);
+    renderMixEntries(snapshot.entries, true);
+    songPage.append(songAction('Open live Mix Notes', () => showSongPanel('Mix Notes')));
+  }
+}
+
+function renderMixPage() {
+  const entries = songWorkspace.entries;
+  const tasks = entries.filter(entry => entry.task);
+  const open = tasks.filter(entry => !entry.done).length;
+  const summary = document.createElement('div');
+  summary.className = 'mix-summary';
+  const filter = songAction('Open only', () => {
+    mixOpenOnly = !mixOpenOnly;
+    renderSongPage();
+    songPage.children[0].children[1].focus();
+  });
+  filter.setAttribute('aria-pressed', String(mixOpenOnly));
+  summary.append(songMessage(`${open} open · ${tasks.length - open} done`), filter);
+  songPage.append(summary);
+  if (!entries.length) {
+    songPage.append(songMessage('No mix notes yet. Add a note or a task for this song.'));
+  } else if (mixOpenOnly && !open && tasks.length) {
+    songPage.append(songMessage('No open tasks. Turn off Open only to see completed tasks.'));
+  }
+  renderMixEntries(entries.filter(entry => !mixOpenOnly || !entry.task || !entry.done), false);
+  const actions = document.createElement('div');
+  actions.className = 'mix-actions';
+  actions.append(songAction('Add to Mix Notes', () => addMixEntry(), entries.length ? '' : 'primary'));
+  if (entries.length) actions.append(songAction('Save checkpoint', () => nameCheckpoint(true)));
+  songPage.append(actions);
+}
+
+function renderMixEntries(entries, readOnly) {
+  for (const entry of entries) {
+    const row = document.createElement(entry.task ? 'label' : 'article');
+    row.className = 'mix-entry';
+    row.setAttribute('data-entry-id', entry.id);
+    if (entry.task) {
+      const checkbox = document.createElement('input');
+      Object.assign(checkbox, {
+        type: 'checkbox', checked: entry.done, disabled: readOnly || Boolean(workspaceSaving)
+      });
+      checkbox.addEventListener('change', async () => {
+        const path = currentFilePath;
+        const controls = Array.from(songPage.children)
+          .filter(item => item.className === 'mix-entry' && item.firstElementChild?.type === 'checkbox')
+          .map(item => item.firstElementChild);
+        for (const control of controls) control.disabled = true;
+        const entries = songWorkspace.entries.map(item => item.id === entry.id
+          ? { ...item, done: checkbox.checked } : item);
+        await saveWorkspace({ entries });
+        if (path !== currentFilePath || songPanel !== 'Mix Notes') return;
+        const filterFocused = document.activeElement === songPage.firstElementChild?.children[1];
+        renderSongPage();
+        if (filterFocused) songPage.firstElementChild.children[1].focus();
+        else {
+          const updated = Array.from(songPage.children)
+            .find(item => item.getAttribute('data-entry-id') === entry.id);
+          (updated?.firstElementChild ?? songPage).focus({ preventScroll: true });
+        }
+      });
+      row.append(checkbox);
+    }
+    const content = document.createElement('span');
+    const value = document.createElement('span');
+    value.textContent = entry.text;
+    content.append(value);
+    const setName = songWorkspace.sets.find(set => set.id === entry.setId)?.label;
+    const fields = [setName, entry.section, entry.bar ? `bar ${entry.bar}` : ''].filter(Boolean);
+    if (fields.length) {
+      const meta = document.createElement('small');
+      meta.textContent = fields.join(' · ');
+      content.append(meta);
+    }
+    row.append(content);
+    songPage.append(row);
+  }
+}
+
+function addMixEntry(draft = null) {
+  if (workspaceSaving) return;
+  const sheet = document.getElementById('mix-entry-sheet');
+  const type = document.getElementById('mix-entry-type');
+  const input = document.getElementById('mix-entry-text');
+  const mix = document.getElementById('mix-entry-set');
+  const section = document.getElementById('mix-entry-section');
+  const bar = document.getElementById('mix-entry-bar');
+  const stillOpen = songDialogTarget();
+  mix.replaceChildren();
+  for (const set of [{ id: '', label: 'All mixes' }, ...songWorkspace.sets.filter(set => set.role === 'mix')]) {
+    const option = document.createElement('option');
+    option.value = set.id;
+    option.textContent = set.label;
+    mix.append(option);
+  }
+  mix.value = draft?.setId ?? '';
+  section.value = draft?.section ?? '';
+  bar.value = draft?.bar ?? '';
+  input.value = draft?.text ?? '';
+  type.value = draft?.task === false ? 'note' : 'task';
+  sheet.returnValue = '';
+  sheet.addEventListener('close', async () => {
+    const text = input.value.trim();
+    if (sheet.returnValue !== 'add' || !text || !stillOpen()) return;
+    const entry = {
+      id: draft?.id ?? crypto.randomUUID(), text, task: type.value === 'task', done: false,
+      setId: mix.value || null, section: section.value.trim() || null, bar: Number(bar.value) || null
+    };
+    if (await saveWorkspace({ entries: [...songWorkspace.entries, entry] })) renderSongPage();
+    else if (stillOpen()) addMixEntry(entry);
+  }, { once: true });
+  sheet.showModal();
+  input.focus();
+}
+
+function sectionDiff(saved, live) {
+  if (saved.join('\n') === live.join('\n')) return [];
+  if (saved.length * live.length > 200_000) {
+    return [...saved.map(line => ['−', line]), ...live.map(line => ['+', line])];
+  }
+  const table = Array.from({ length: saved.length + 1 },
+    () => new Uint32Array(live.length + 1));
+  for (let i = saved.length - 1; i >= 0; i--) {
+    for (let j = live.length - 1; j >= 0; j--) {
+      table[i][j] = saved[i] === live[j] ? table[i + 1][j + 1] + 1
+        : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+  const lines = [];
+  let i = 0;
+  let j = 0;
+  while (i < saved.length || j < live.length) {
+    if (i < saved.length && j < live.length && saved[i] === live[j]) {
+      lines.push([' ', saved[i++]]);
+      j++;
+    } else if (i < saved.length && (j >= live.length || table[i + 1][j] >= table[i][j + 1])) {
+      lines.push(['−', saved[i++]]);
+    } else lines.push(['+', live[j++]]);
+  }
+  return lines;
+}
+
+function checkpointSections(source) {
+  const counts = new Map();
+  const sections = new Map();
+  for (const section of readLyricSections(source)) {
+    const name = section.name.toLowerCase();
+    const count = (counts.get(name) ?? 0) + 1;
+    counts.set(name, count);
+    sections.set(`${name}:${count}`, { ...section, ordinal: count });
+  }
+  return { counts, sections };
+}
+
+function renderCheckpointDiff(previous, source, canRestore = false) {
+  const saved = checkpointSections(previous);
+  const live = checkpointSections(source);
+  for (const key of new Set([...saved.sections.keys(), ...live.sections.keys()])) {
+    const before = saved.sections.get(key);
+    const after = live.sections.get(key);
+    const name = (before ?? after).name;
+    const draftCount = live.counts.get(name.toLowerCase()) ?? 0;
+    const savedCount = saved.counts.get(name.toLowerCase()) ?? 0;
+    const label = Math.max(draftCount, savedCount) > 1 ? `${name} · ${(before ?? after).ordinal}` : name;
+    const diff = sectionDiff(before?.lines ?? [], after?.lines ?? []);
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = diff.length ? label : `${label} · unchanged`;
+    section.append(heading);
+    for (const [sign, line] of diff) {
+      const row = document.createElement('pre');
+      row.className = sign === '+' ? 'diff-added' : sign === '−' ? 'diff-removed' : 'diff-context';
+      row.textContent = `${sign}  ${line}`;
+      section.append(row);
+    }
+    if (diff.length && canRestore) {
+      if (before && after && draftCount === savedCount) {
+        section.append(songAction(`Restore ${label}…`,
+          () => confirmSectionRestore(label, before, after, source)));
+      } else {
+        section.append(songMessage('Match the section headings before restoring this section.'));
+      }
+    }
+    songPage.append(section);
+  }
+}
+
+function confirmSectionRestore(label, before, after, source) {
+  const sheet = document.getElementById('restore-section-sheet');
+  const stillOpen = songDialogTarget();
+  document.getElementById('restore-section-title').textContent = `Restore ${label}?`;
+  sheet.returnValue = '';
+  sheet.addEventListener('close', async () => {
+    if (sheet.returnValue !== 'restore' || !stillOpen() || changingFile || workspaceSaving) return;
+    const path = currentFilePath;
+    changingFile = true;
+    try {
+      if (pendingSave && !await pendingSave) return;
+      const disk = await window.padAPI.readNote(path);
+      if (source !== editor.value || disk !== diskContent) {
+        await window.padAPI.showError('The draft changed. Review the comparison again before restoring.');
+        if (disk !== diskContent) {
+          if (hasUnsavedChanges || disk === null) showOutsideChange(disk);
+          else showDiskVersion(disk);
+        }
+        renderSongPage();
+        return;
+      }
+      const name = `Before restoring ${label}`;
+      const checkpoints = songCheckpoints();
+      if (!checkpoints.some(item => item.recovery && item.name === name
+        && item.lyrics === source)) {
+        const recovery = makeCheckpoint(name, { recovery: true });
+        if (!await saveSongCheckpoints([...checkpoints, recovery])) return;
+      }
+      const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+      const from = lines.slice(0, after.start).join('').length;
+      const to = from + lines.slice(after.start, after.start + after.lines.length).join('').length;
+      const eol = source.includes('\r\n') ? '\r\n' : '\n';
+      const replacement = before.lines.join(eol);
+      const prefix = from && source[from - 1] !== '\n' && replacement ? eol : '';
+      const separator = to < source.length && before.lines.length ? eol : '';
+      const next = source.slice(0, from) + prefix + replacement + separator + source.slice(to);
+      if (!await window.padAPI.saveFile(path, next, undefined, undefined, diskContent)) return;
+      editor.value = diskContent = next;
+      hasUnsavedChanges = false;
+      checkpointComparison = '';
+      checkpointPreview = null;
+      updateStatus();
+      renderSongPage();
+      const status = songMessage(`${label} restored. Your previous draft is saved in History.`);
+      status.setAttribute('role', 'status');
+      songPage.append(status);
+    } catch (error) {
+      await window.padAPI.showError(`Could not restore the section: ${error.message ?? 'The draft may have changed on disk.'}`);
+    } finally {
+      changingFile = false;
+    }
+  }, { once: true });
+  sheet.showModal();
+}
+
+// Times live here, never in the note. Times in a song are in milliseconds.
+let songs = JSON.parse(localStorage.getItem('song-chains')) ?? [];
+let recipe = JSON.parse(localStorage.getItem('song-steps')) ?? [
+  { id: 'beat', name: 'Beat', minutes: 45 },
+  { id: 'freestyle', name: 'Freestyle', minutes: 20 },
+  { id: 'mine', name: 'Mine', minutes: 20 },
+  { id: 'write', name: 'Write', minutes: 45 },
+  { id: 'record', name: 'Record', minutes: 45 },
+  { id: 'fit', name: 'Fit the beat', minutes: 30 },
+  { id: 'mix', name: 'Rough mix', minutes: 20 }
+];
+let song = null;
+// Only the open song can run, and a running timer is never written to disk, so
+// one song runs at a time and every launch starts paused.
+let songTiming = false;
+let songInterval = null;
+let lastAwake = 0;
+let lastWall = 0;
+
+const saveSongs = () => localStorage.setItem('song-chains', JSON.stringify(songs));
+const songTotal = () => song.steps.reduce((total, step) => total + step.spent, 0);
+
+function duration(ms) {
+  const minutes = Math.floor(ms / MINUTE);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+const newSteps = () => recipe.map(step => ({ ...step, spent: 0, extra: 0 }));
+const findSong = () => songs.find(({ fileId }) => fileId && fileId === currentFileId)
+  ?? songs.find(({ path }) => path === currentFilePath);
+
+// The chain stays away until it is switched on for a song.
+function loadSong() {
+  const record = musicEnabled && currentFilePath ? findSong() : null;
+  if (record) {
+    record.path = currentFilePath;
+    record.fileId = currentFileId ?? record.fileId;
+  }
+  song = record?.on ? record : null;
+  // Edited steps still reach a song until its first start or step change.
+  if (song && !song.started) song.steps = newSteps();
+  drawChain();
+}
+
+chainSwitch.addEventListener('click', async () => {
+  dropdownMenu.classList.remove('show');
+  menuBtn.setAttribute('aria-expanded', 'false');
+  if (songTiming) await pauseSong();
+  let record = findSong();
+  if (!record) {
+    record = { path: currentFilePath, fileId: currentFileId, current: 0, steps: newSteps() };
+    songs.push(record);
+  }
+  record.on = !record.on;
+  chainExpanded = false;
+  loadSong();
+  saveSongs();
+  editor.focus();
+});
+
+function noteRelocated(moved) {
+  migrateRelocatedMusicPreference(moved);
+  const { previousPath, filePath, fileId } = moved;
+  const record = songs.find(entry => fileId && entry.fileId === fileId)
+    ?? songs.find(({ path }) => path === previousPath);
+  if (!record) return;
+  Object.assign(record, { path: filePath, fileId: fileId ?? record.fileId });
+  saveSongs();
+}
+
+// The path finds a song again when iCloud or another app replaces its file.
+// A null target forgets the path, so a new note there never inherits times.
+function relocateSongs(from, to) {
+  for (const record of songs) {
+    if (record.path !== from && !record.path?.startsWith(`${from}/`)) continue;
+    record.path = to === null ? null : to + record.path.slice(from.length);
+  }
+  saveSongs();
+}
+
+async function createNote(folder, name) {
+  const note = await window.padAPI.createNote(folder, name);
+  if (note) relocateSongs(note.filePath, null);
+  return note;
+}
+
+// The awake clock stands still while the Mac sleeps. Slow or missed ticks only
+// delay the display. A sleep pauses the timer, so waking up never counts.
+async function countSongTime() {
+  if (!songTiming) return;
+  const counted = song;
+  const awake = await window.padAPI.awakeTime();
+  if (!songTiming || song !== counted) return;
+  const wall = Date.now();
+  const elapsed = awake - lastAwake;
+  const slept = wall - lastWall - elapsed > MINUTE;
+  lastAwake = awake;
+  lastWall = wall;
+  song.steps[song.current].spent += elapsed;
+  saveSongs();
+  if (slept) stopSong();
+  updateChain();
+}
+
+function stopSong() {
+  songTiming = false;
+  clearInterval(songInterval);
+}
+
+async function startSong() {
+  const started = song;
+  const awake = await window.padAPI.awakeTime();
+  if (song !== started || songTiming) return;
+  lastAwake = awake;
+  lastWall = Date.now();
+  songTiming = true;
+  song.started = true;
+  songInterval = setInterval(countSongTime, 1000);
+  saveSongs();
+  updateChain();
+}
+
+async function pauseSong() {
+  await countSongTime();
+  stopSong();
+  updateChain();
+}
+
+async function goToStep(index) {
+  await countSongTime();
+  song.current = index;
+  song.started = true;
+  saveSongs();
+  drawChain();
+}
+
+async function finishSong() {
+  await pauseSong();
+  song.finished = Date.now();
+  saveSongs();
+  drawChain();
+}
+
+function drawChain() {
+  chain.hidden = stepsBtn.hidden = !song;
+  songClock.hidden = songProgress.hidden = !song;
+  chainSwitch.hidden = !musicEnabled || !currentFilePath;
+  chainSwitch.textContent = song ? 'Hide song steps' : 'Show song steps';
+  chainSwitch.setAttribute('aria-pressed', String(Boolean(song)));
+  chainSteps.replaceChildren();
+  songProgress.replaceChildren();
+  if (song) {
+    for (const [index, step] of song.steps.entries()) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      const name = document.createElement('span');
+      name.textContent = step.name;
+      button.type = 'button';
+      button.title = step.name;
+      button.disabled = Boolean(song.finished);
+      button.setAttribute('aria-label', step.name);
+      if (index === song.current && !song.finished) button.setAttribute('aria-current', 'step');
+      if (step.spent && (index !== song.current || song.finished)) button.classList.add('worked');
+      button.append(name);
+      button.addEventListener('click', () => goToStep(index));
+      item.append(button);
+      chainSteps.append(item);
+      const segment = document.createElement('span');
+      if (index < song.current || song.finished) segment.className = 'done';
+      if (index === song.current && !song.finished) segment.className = 'current';
+      songProgress.append(segment);
+    }
+    updateChain();
+  }
+  syncSongHeader();
+  fitChain();
+}
+
+// Step names give way to plain dots when they do not fit the pad.
+function fitChain() {
+  chain.classList.remove('compact');
+  if (chainSteps.scrollWidth > chainSteps.clientWidth) chain.classList.add('compact');
+  // Clicks in this band work without taking the keyboard from Ableton.
+  const clock = songClock.getBoundingClientRect();
+  const expanded = chain.getBoundingClientRect();
+  void window.padAPI.setQuietArea(song ? clock.top * zoom / 100 : 0,
+    song ? Math.max(clock.bottom, expanded.bottom) * zoom / 100 : 0);
+}
+
+function syncChainDisclosure() {
+  const forced = ['over', 'limit'].includes(chain.getAttribute('data-state'));
+  const expanded = chainExpanded || forced;
+  chain.classList.toggle('collapsed', !expanded);
+  songClock.setAttribute('aria-expanded', String(expanded));
+}
+
+function updateChain() {
+  if (!song) return;
+  const step = song.steps[song.current];
+  const total = songTotal();
+  const left = step.minutes * MINUTE + step.extra - step.spent;
+  const seconds = left > 0 ? Math.ceil(left / 1000) : Math.floor(-left / 1000);
+  const state = song.finished ? 'finished' : total >= SONG_LIMIT ? 'limit'
+    : left <= 0 ? 'over' : 'working';
+  const last = song.current === song.steps.length - 1;
+  chain.setAttribute('data-state', state);
+  chain.setAttribute('data-timer', songTiming ? 'running' : total ? 'paused' : 'new');
+  chainToggle.hidden = state === 'finished';
+  document.getElementById('chain-toggle-label').textContent = songTiming ? 'Pause'
+    : total ? 'Resume' : 'Start';
+  chainToggle.title = document.getElementById('chain-toggle-label').textContent;
+  document.getElementById('chain-time').textContent = state === 'limit' ? '20h'
+    : state === 'finished' ? duration(total)
+    : `${left > 0 ? '' : '+'}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const notice = state === 'finished' ? 'Finished' : state === 'limit' ? '20 hours reached'
+    : state === 'over' ? 'Time’s up' : !songTiming && total ? 'Paused' : '';
+  document.getElementById('chain-notice').textContent = notice;
+  document.getElementById('chain-name').textContent = state === 'finished' ? '' : step.name;
+  document.getElementById('chain-total').textContent = state === 'finished' ? ''
+    : `${duration(total)}${state === 'over' ? '' : ' of 20h'}`;
+  chainMore.hidden = !['over', 'limit'].includes(state);
+  const [next, shortNext] = state === 'finished' ? ['See times', 'Times']
+    : state === 'limit' || last ? ['Finish song', 'Finish'] : ['Next step', 'Next'];
+  chainMore.textContent = state === 'limit' ? 'Save best parts' : '10 more minutes';
+  chainMore.setAttribute('data-short', state === 'limit' ? 'Best parts' : '10 more');
+  chainNext.textContent = next;
+  chainNext.setAttribute('data-short', shortNext);
+  document.getElementById('song-clock-step').textContent = song.finished ? '' : step.name;
+  document.getElementById('song-clock-time').textContent =
+    document.getElementById('chain-time').textContent;
+  document.getElementById('song-clock-state').textContent =
+    state === 'over' ? 'Time up' : notice || (songTiming ? 'Running' : 'Ready');
+  songClock.setAttribute('data-state', state);
+  syncChainDisclosure();
+}
+
+chainToggle.addEventListener('click', () => (songTiming ? pauseSong() : startSong()));
+chainNext.addEventListener('click', async () => {
+  if (!song.finished) {
+    if (chainNext.textContent !== 'Finish song') return goToStep(song.current + 1);
+    await finishSong();
+  }
+  showTimes();
+});
+chainMore.addEventListener('click', async () => {
+  if (songTotal() >= SONG_LIMIT) return showParts();
+  await countSongTime();
+  const step = song.steps[song.current];
+  step.extra = step.spent - step.minutes * MINUTE + 10 * MINUTE;
+  saveSongs();
+  updateChain();
+});
+// Keep the caret in the lyrics when a chain button is pressed.
+chain.addEventListener('mousedown', event => event.preventDefault());
+// Anything that moves the chain also resizes the lyrics below it.
+const chainObserver = new ResizeObserver(fitChain);
+for (const area of [editor, preview, songLyrics, songPage]) chainObserver.observe(area);
+document.addEventListener('visibilitychange', countSongTime);
+
+function showTimes() {
+  const planned = song.steps.reduce((total, step) => total + step.minutes * MINUTE, 0);
+  document.getElementById('times-total').textContent =
+    `${duration(songTotal())} of work. The plan was ${duration(planned)}.`;
+  const longest = Math.max(...song.steps.map(step => Math.max(step.spent, step.minutes * MINUTE)));
+  const list = document.getElementById('times-list');
+  list.replaceChildren();
+  for (const step of song.steps) {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    const times = document.createElement('span');
+    const bar = document.createElement('div');
+    const plan = document.createElement('i');
+    const real = document.createElement('i');
+    name.textContent = step.name;
+    const spent = document.createElement('strong');
+    const planned = document.createElement('span');
+    spent.textContent = duration(step.spent);
+    planned.textContent = ` of ${duration(step.minutes * MINUTE)}`;
+    times.append(spent, planned);
+    if (step.spent > step.minutes * MINUTE) row.className = 'over';
+    plan.className = 'plan';
+    real.className = 'real';
+    plan.style.width = `${step.minutes * MINUTE / longest * 100}%`;
+    real.style.width = `${step.spent / longest * 100}%`;
+    bar.append(plan, real);
+    row.append(name, times, bar);
+    list.append(row);
+  }
+  showSlowestStep();
+  timesSheet.showModal();
+  timesSheet.focus();
+}
+
+function showSlowestStep() {
+  const box = document.getElementById('slowest-step');
+  const button = document.getElementById('slowest-btn');
+  const finished = songs.filter(entry => entry.finished);
+  box.hidden = finished.length < 3;
+  if (box.hidden) return;
+  // Slowest means furthest past its planned time, on average.
+  const [slowest] = recipe.map(step => {
+    const times = finished.flatMap(({ steps }) => steps)
+      .filter(({ id, spent }) => id === step.id && spent).map(({ spent }) => spent / MINUTE);
+    const average = times.reduce((sum, time) => sum + time, 0) / (times.length || 1);
+    return { step, average, over: average - step.minutes };
+  }).sort((a, b) => b.over - a.over);
+  const { step, average } = slowest;
+  const minutes = Math.ceil(average / 5) * 5;
+  button.hidden = slowest.over <= 0;
+  document.getElementById('slowest-text').textContent = button.hidden
+    ? 'Every step fits its planned time.'
+    : `${step.name} is your slowest step. It takes ${duration(average * MINUTE)} on average and is planned for ${duration(step.minutes * MINUTE)}.`;
+  button.textContent = `Plan ${duration(minutes * MINUTE)} for ${step.name}`;
+  button.onclick = () => {
+    saveRecipe(recipe.map(entry => (entry === step ? { ...step, minutes } : entry)));
+    button.hidden = true;
+    document.getElementById('slowest-text').textContent =
+      `Done. New songs give ${step.name} ${duration(minutes * MINUTE)}.`;
+  };
+}
+
+document.getElementById('reopen-song-btn').addEventListener('click', () => {
+  delete song.finished;
+  saveSongs();
+  timesSheet.close();
+  drawChain();
+});
+
+function showParts() {
+  const list = document.getElementById('parts-list');
+  const parts = readLyricSections().filter(({ lines }) => lines.join('').trim());
+  const boxes = parts.map(({ name, lines }) => {
+    const row = document.createElement('label');
+    const text = document.createElement('span');
+    const title = document.createElement('strong');
+    const line = document.createElement('small');
+    const box = document.createElement('input');
+    title.textContent = name;
+    line.textContent = lines.find(entry => entry.trim());
+    box.type = 'checkbox';
+    box.checked = false;
+    box.className = 'switch';
+    row.className = 'sheet-row';
+    text.append(title, line);
+    row.append(text, box);
+    return { row, box };
+  });
+  list.replaceChildren();
+  list.append(...boxes.map(({ row }) => row));
+  partsSheet.returnValue = '';
+  partsSheet.addEventListener('close', async () => {
+    if (partsSheet.returnValue !== 'parts') return;
+    const chosen = parts.filter((_, index) => boxes[index].box.checked);
+    if (hasUnsavedChanges && !await saveFile()) return;
+    const name = `${fileName(currentFilePath).replace(/\.(md|markdown|txt)$/i, '')} best parts`;
+    const content = [`# ${name}`, ...chosen.map(part =>
+      `## ${part.name}\n${part.lines.join('\n').trim()}`)].join('\n\n') + '\n';
+    let created = false;
+    await openFile(async () => {
+      const note = await createNote('Best parts', name);
+      await finishSong();
+      created = Boolean(note);
+      return note;
+    });
+    if (!created) return;
+    editor.value = content;
+    hasUnsavedChanges = true;
+    updateStatus();
+    await saveFile();
+  }, { once: true });
+  partsSheet.showModal();
+  partsSheet.focus();
+}
+
+function saveRecipe(next) {
+  recipe = next;
+  localStorage.setItem('song-steps', JSON.stringify(recipe));
+  loadSong();
+}
+
+let draftSteps = [];
+function drawDraftSteps() {
+  const list = document.getElementById('steps-list');
+  list.replaceChildren();
+  for (const [index, step] of draftSteps.entries()) {
+    const row = document.createElement('li');
+    const name = document.createElement('input');
+    const minutes = document.createElement('input');
+    const unit = document.createElement('span');
+    Object.assign(name, { value: step.name, required: true, pattern: '.*\\S.*', maxLength: 24, className: 'name-field' });
+    Object.assign(minutes, {
+      type: 'number', value: step.minutes, required: true, min: 1, max: 600, className: 'name-field'
+    });
+    name.setAttribute('aria-label', `Step ${index + 1} name`);
+    minutes.setAttribute('aria-label', `Step ${index + 1} minutes`);
+    unit.textContent = 'min';
+    name.addEventListener('input', () => { step.name = name.value; });
+    minutes.addEventListener('input', () => { step.minutes = Number(minutes.value); });
+    const change = (label, text, disabled, edit) => {
+      const button = document.createElement('button');
+      Object.assign(button, { type: 'button', textContent: text, title: label, disabled });
+      button.setAttribute('aria-label', `${label} ${step.name}`);
+      button.addEventListener('click', () => {
+        edit();
+        drawDraftSteps();
+      });
+      return button;
+    };
+    const move = by => () => draftSteps.splice(index + by, 0, ...draftSteps.splice(index, 1));
+    row.append(
+      change('Move up', '↑', index === 0, move(-1)),
+      change('Move down', '↓', index === draftSteps.length - 1, move(1)),
+      name, minutes, unit,
+      change('Remove', '×', draftSteps.length === 1, () => draftSteps.splice(index, 1))
+    );
+    list.append(row);
+  }
+}
+
+stepsBtn.addEventListener('click', () => {
+  dropdownMenu.classList.remove('show');
+  menuBtn.setAttribute('aria-expanded', 'false');
+  draftSteps = recipe.map(step => ({ ...step }));
+  drawDraftSteps();
+  stepsSheet.showModal();
+  stepsSheet.focus();
+});
+document.getElementById('add-step-btn').addEventListener('click', () => {
+  draftSteps.push({ id: `step-${Date.now()}`, name: '', minutes: 20 });
+  drawDraftSteps();
+  document.getElementById('steps-list').lastElementChild?.querySelector('input').focus();
+});
+document.getElementById('cancel-steps-btn').addEventListener('click', () => stepsSheet.close());
+document.getElementById('steps-form').addEventListener('submit', () => {
+  saveRecipe(draftSteps.map(step => ({ ...step, name: step.name.trim() })));
+});
+
+// ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
 
@@ -671,8 +1877,155 @@ async function confirmReplace(useNativeDialog = false) {
     });
   }
   if (choice === 'discard') return true;
-  if (choice === 'save') return await saveFile() && !hasUnsavedChanges;
+  if (choice === 'save') {
+    if (await saveFile({ checkpoint: true })) return !hasUnsavedChanges;
+    // The pad can be hidden when quitting, so say why it is still open.
+    if (outsideChange && useNativeDialog) {
+      await window.padAPI.showError(`${outsideChange.text} Open PhantomPad to choose what to keep.`);
+    }
+  }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Changes made outside PhantomPad
+// ---------------------------------------------------------------------------
+
+// Loads outside changes when the pad comes back into use. Unsaved edits are
+// left alone here, because saving them runs its own check.
+async function refreshOpenNote() {
+  const busy = () => changingFile || pendingSave || hasUnsavedChanges || resolvingChange;
+  if (!currentFilePath || busy()) return;
+  const path = currentFilePath;
+  let latest;
+  try {
+    latest = await window.padAPI.readNote(path);
+  } catch {
+    return; // Saving reports a file that cannot be reached.
+  }
+  if (path !== currentFilePath || busy() || latest === diskContent) return;
+  if (latest === null) {
+    hasUnsavedChanges = true;
+    updateStatus();
+    showOutsideChange(null);
+  } else {
+    showDiskVersion(latest);
+  }
+}
+window.addEventListener('focus', refreshOpenNote);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshOpenNote();
+});
+
+function showDiskVersion(content) {
+  const before = editor.value;
+  const { selectionStart, selectionEnd, scrollTop } = editor;
+  const lyricsScroll = songLyrics.scrollTop;
+  editor.value = content;
+  const after = editor.value;
+  // Stay on the same words when the change is entirely above or below them.
+  const keep = position => {
+    if (after.startsWith(before.slice(0, position))) return position;
+    const rest = before.slice(position);
+    return after.endsWith(rest) ? after.length - rest.length : Math.min(position, after.length);
+  };
+  editor.setSelectionRange(keep(selectionStart), keep(selectionEnd));
+  editor.scrollTop = scrollTop;
+  diskContent = content;
+  hasUnsavedChanges = false;
+  lyricCommands.hidden = true;
+  clearOutsideChange();
+  updateStatus();
+  if (musicView) {
+    renderMusic();
+    songLyrics.scrollTop = lyricsScroll;
+  }
+}
+
+function clearOutsideChange() {
+  outsideChange = null;
+  document.getElementById('outside-change').hidden = true;
+}
+
+function showOutsideMessage(text, choices) {
+  document.getElementById('outside-text').textContent = text;
+  const actions = document.getElementById('outside-actions');
+  actions.replaceChildren();
+  for (const [index, [label, act]] of choices.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (index === 0) button.className = 'primary';
+    button.addEventListener('click', act);
+    actions.append(button);
+  }
+  document.getElementById('outside-change').hidden = false;
+}
+
+// Asks in the pad instead of a dialog, so typing is never interrupted.
+function showOutsideChange(outside) {
+  // Autosave keeps checking. Leave the buttons alone while nothing is new.
+  if (outsideChange && outsideChange.outside === outside) return;
+  const added = outside?.startsWith(diskContent) ? outside.slice(diskContent.length) : '';
+  const text = outside === null
+    ? 'This note was moved or deleted. Your writing is still here.'
+    : added ? 'Something else added lines to this note while you were writing. Nothing is lost.'
+      : 'Something else changed this note while you were writing. Nothing is lost. The version you don’t pick is saved as a second note.';
+  outsideChange = { outside, text };
+  const choose = keep => () => resolveOutsideChange(outside, keep);
+  showOutsideMessage(text, outside === null ? [['Save as a new note', async () => {
+      if (pendingSave) await pendingSave;
+      await saveFile({ copy: true });
+    }]]
+    : added ? [
+      ['Add them to mine', choose(() => {
+        const gap = editor.value.endsWith('\n') || added.startsWith('\n') ? '' : '\n';
+        const { selectionStart, selectionEnd, scrollTop } = editor;
+        editor.value += gap + added;
+        editor.setSelectionRange(selectionStart, selectionEnd);
+        editor.scrollTop = scrollTop;
+      })],
+      ['Keep as two notes', choose(keepMine(outside))]
+    ] : [
+      ['Keep mine here', choose(keepMine(outside))],
+      ['Use the other version', choose(async () => {
+        const copy = await window.padAPI.saveBeside(currentFilePath, 'my edits', editor.value);
+        showDiskVersion(outside);
+        return copy;
+      })]
+    ]);
+}
+
+const keepMine = outside => () =>
+  window.padAPI.saveBeside(currentFilePath, 'other version', outside);
+
+async function resolveOutsideChange(outside, keep) {
+  if (resolvingChange || changingFile) return;
+  resolvingChange = changingFile = true;
+  editor.readOnly = true; // Nothing typed can fall between the two versions.
+  try {
+    if (pendingSave) await pendingSave;
+    if (outsideChange?.outside !== outside) return;
+    const copy = await keep();
+    if (outsideChange) {
+      // The other version is safe now, so saving over exactly it is fine.
+      diskContent = outside;
+      clearOutsideChange();
+      hasUnsavedChanges = true;
+      updateStatus();
+      if (musicView) renderMusic();
+      await saveFile();
+    }
+    if (copy && !outsideChange) {
+      showOutsideMessage(`Both versions are safe. The second one is “${fileName(copy)}”.`,
+        [['OK', clearOutsideChange]]);
+    }
+  } catch (error) {
+    await window.padAPI.showError(`Could not keep both versions: ${error.message ?? error}. Your writing is still in the editor.`);
+  } finally {
+    editor.readOnly = false;
+    resolvingChange = changingFile = false;
+  }
 }
 
 function renderNotes() {
@@ -760,6 +2113,7 @@ async function refreshLibrary() {
   try {
     const { folder, notes, folders: onDisk = [] } = await window.padAPI.listNotes(libraryView === 'archive');
     if (load !== libraryLoad) return;
+    libraryFolder = folder;
     folderBtn.title = `Notes folder: ${folder}`;
     libraryNotes = notes;
     const folders = new Map([['', notes.length]]);
@@ -837,6 +2191,13 @@ for (const area of [folderFilters, songSections, document.getElementById('librar
 }
 
 function showLibrary(show) {
+  songPanel = '';
+  checkpointPreview = null;
+  chainExpanded = false;
+  beforeHistory = beforeSongSets = '';
+  songPage.hidden = true;
+  document.getElementById('song-link-error').hidden = true;
+  dismissSongMenu();
   if (!show) {
     libraryView = 'notes';
     folderBtn.textContent = 'Notes';
@@ -848,12 +2209,16 @@ function showLibrary(show) {
   if (show) externalNote.hidden = true;
   allNotesBtn.hidden = viewSwitch.hidden = statusBar.hidden = show;
   if (show) {
+    songWorkspace = null;
+    activeSongSet = null;
+    mixOpenOnly = false;
     musicEnabled = false;
     musicView = '';
     sectionIndex = cueIndex = 0;
     lyricCommands.hidden = true;
   }
   syncMusicControls();
+  loadSong();
   editor.hidden = show || isPreview || Boolean(musicView);
   preview.hidden = show || !isPreview;
   if (!show) (isPreview ? preview : editor).focus();
@@ -866,19 +2231,29 @@ async function openFile(pickFile = window.padAPI.openFile) {
     if (!await confirmReplace()) return;
     const result = await pickFile();
     if (result) {
+      if (songTiming) await pauseSong();
       if (musicView) editModeBtn.click();
       currentFileId = result.fileId ?? null;
-      musicEnabled = musicPreference(result.filePath, currentFileId);
+      songWorkspace = result.songWorkspace ?? null;
+      activeSongSet = songWorkspace?.sets?.find(set => set.role === 'beat') ?? null;
+      musicEnabled = Boolean(songWorkspace) || musicPreference(result.filePath, currentFileId);
       if (musicEnabled && isPreview) editModeBtn.click();
       sectionIndex = cueIndex = 0;
       lyricCommands.hidden = true;
       editor.value = result.content;
+      diskContent = result.content;
+      clearOutsideChange();
       editorScroll = preview.scrollTop = 0;
       currentFilePath = result.filePath;
-      externalNote.hidden = !result.outsideLibrary;
+      externalNote.hidden = Boolean(songWorkspace) || !result.outsideLibrary;
       hasUnsavedChanges = false;
       startAutoSave();
       showLibrary(false);
+      if (result.songWorkspaceError) {
+        const warning = document.getElementById('song-link-error');
+        warning.textContent = `The lyrics are available. ${result.songWorkspaceError}`;
+        warning.hidden = false;
+      }
       updateStatus();
     }
   } catch (error) {
@@ -945,48 +2320,63 @@ function firstSaveDestination(content, wizard = false) {
   });
 }
 
-function saveFile(copy = false) {
-  if (pendingSave) return pendingSave;
+function saveFile({ copy = false, checkpoint = false } = {}) {
+  const recordHistory = checkpoint && musicEnabled && !copy;
+  if (pendingSave && !recordHistory) return pendingSave;
   const content = editor.value;
-  pendingSave = (async () => {
+  const existingPath = copy ? null : currentFilePath;
+  const write = async () => {
     try {
-      const existingPath = copy ? null : currentFilePath;
       const options = !existingPath && typeof saveSheet.showModal === 'function'
         ? await firstSaveDestination(content) : {};
       if (!options) return false;
       const filePath = await window.padAPI.saveFile(
-        existingPath, content, options.filename, options.destination
+        existingPath, content, options.filename, options.destination,
+        ...existingPath ? [diskContent] : []
       );
       if (!filePath) return false;
       currentFilePath = filePath;
+      diskContent = content;
+      if (outsideChange) clearOutsideChange();
       if (filePath !== existingPath) {
+        songWorkspace = null;
+        activeSongSet = null;
         currentFileId = null;
         if (musicEnabled) localStorage.setItem(`music-mode:${filePath}`, 'true');
         musicEnabled = musicPreference(filePath);
         if (musicEnabled && isPreview) editModeBtn.click();
         syncMusicControls();
+        // Copy to Notes keeps the song and its times with the copy being edited.
+        if (song) Object.assign(song, { path: filePath, fileId: null });
+        loadSong();
       }
       if (options.destination) externalNote.hidden = true;
       hasUnsavedChanges = editor.value !== content;
-      startAutoSave();
-      updateStatus();
+      if (filePath !== existingPath || !autoSaveInterval) startAutoSave();
+      updateFileStatus();
+      if (recordHistory) return await checkpointSavedLyrics(content);
       return true;
     } catch (error) {
+      if (error.conflict) {
+        showOutsideChange(error.outside);
+        return false;
+      }
       stopAutoSave();
       await window.padAPI.showError(`Could not save the file: ${error.message ?? error}. Your changes are still in the editor. Try Save again.`);
       return false;
-    } finally {
-      pendingSave = null;
     }
-  })();
-  return pendingSave;
+  };
+  const saving = (pendingSave ? pendingSave.then(saved => saved && write()) : write())
+    .finally(() => { if (pendingSave === saving) pendingSave = null; });
+  pendingSave = saving;
+  return saving;
 }
 
 async function newFile() {
   if (changingFile) return;
   const details = await firstSaveDestination('', true);
   if (!details) return;
-  await openFile(() => window.padAPI.createNote(details.folder, details.name));
+  await openFile(() => createNote(details.folder, details.name));
   if (currentFilePath && isPreview) editModeBtn.click();
 }
 
@@ -1010,11 +2400,15 @@ openBtn.addEventListener('click', () => openFile());
 document.getElementById('library-open-btn').addEventListener('click', () => openFile());
 document.getElementById('library-new-btn').addEventListener('click', newFile);
 allNotesBtn.addEventListener('click', async () => {
+  if (songPanel) return leaveSongPanel();
   if (changingFile) return;
   changingFile = true;
   try {
     if (!await confirmReplace()) return;
+    if (songTiming) await pauseSong();
     editor.value = '';
+    clearOutsideChange();
+    diskContent = null;
     currentFilePath = null;
     currentFileId = null;
     externalNote.hidden = true;
@@ -1102,13 +2496,21 @@ document.getElementById('folder-menu-rename').addEventListener('click', async ()
     title: 'Rename folder', submit: 'Rename', value: old,
     hint: 'If a folder with this name already exists, the notes are combined into it.'
   });
-  if (name && name !== old) await folderTask(() => window.padAPI.renameFolder(old, name));
+  if (!name || name === old) return;
+  await folderTask(async () => {
+    await window.padAPI.renameFolder(old, name);
+    relocateSongs(`${libraryFolder}/${old}`, `${libraryFolder}/${name}`);
+  });
 });
 
 folderMenuAction.addEventListener('click', () => {
   const name = menuFolder;
   closeLibraryMenus();
-  return folderTask(() => window.padAPI.setFolderArchived(name, libraryView === 'notes'));
+  const archiving = libraryView === 'notes';
+  return folderTask(async () => {
+    await window.padAPI.setFolderArchived(name, archiving);
+    if (archiving) relocateSongs(`${libraryFolder}/${name}`, null);
+  });
 });
 
 // The browser's own right-click menu (Reload and friends) has no place in the
@@ -1131,7 +2533,12 @@ document.addEventListener('mousemove', event => {
   window.padAPI.startDragging();
 });
 // A native drag swallows the mouse up, so any new press starts clean.
-document.addEventListener('mousedown', () => { dragged = false; });
+document.addEventListener('mousedown', event => {
+  dragged = false;
+  if (!isWindowFocused && !chain.contains(event.target) && !songClock.contains(event.target)) {
+    void window.padAPI.focusPad();
+  }
+});
 document.addEventListener('mouseup', () => { dragStart = null; });
 document.addEventListener('click', event => {
   if (!dragged) return;
@@ -1178,7 +2585,7 @@ noteMenuRename.addEventListener('click', () => {
     if (renameSheet.returnValue !== 'rename') return;
     try {
       const moved = await window.padAPI.renameNote(note.path, renameInput.value);
-      if (moved) migrateRelocatedMusicPreference(moved);
+      if (moved) noteRelocated(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not rename the note: ${error.message ?? error}`);
@@ -1227,7 +2634,7 @@ noteMenuMove.addEventListener('click', () => {
     const folder = moveFolder.value === NEW_FOLDER ? newFolderInput.value.trim() : moveFolder.value;
     try {
       const moved = await window.padAPI.moveNote(note.path, folder);
-      if (moved) migrateRelocatedMusicPreference(moved);
+      if (moved) noteRelocated(moved);
       await refreshLibrary();
     } catch (error) {
       await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
@@ -1239,9 +2646,11 @@ noteMenuMove.addEventListener('click', () => {
 
 noteMenuAction.addEventListener('click', async () => {
   const note = menuNote;
+  const archiving = libraryView === 'notes';
   closeLibraryMenus();
   try {
-    await window.padAPI.setArchived(note.path, libraryView === 'notes');
+    await window.padAPI.setArchived(note.path, archiving);
+    if (archiving) relocateSongs(`${libraryFolder}/${note.path}`, null);
     await refreshLibrary();
   } catch (error) {
     await window.padAPI.showError(`Could not move the note: ${error.message ?? error}`);
@@ -1301,7 +2710,9 @@ icloudToggle.addEventListener('change', async () => {
     await window.padAPI.setIcloud(icloudToggle.checked);
     activeFolder = '';
     search.value = '';
+    const previousFolder = libraryFolder;
     await refreshLibrary();
+    if (previousFolder) relocateSongs(previousFolder, libraryFolder);
   } catch (error) {
     await window.padAPI.showError(`Could not change iCloud backup: ${error.message ?? error}`);
   }
@@ -1328,13 +2739,13 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeLibraryMenus();
 });
 saveBtn.addEventListener('click', async () => {
-  if (library.hidden && !changingFile) await saveFile();
   dropdownMenu.classList.remove('show');
   menuBtn.setAttribute('aria-expanded', 'false');
+  if (library.hidden && !changingFile) await saveFile({ checkpoint: true });
 });
 newBtn.addEventListener('click', newFile);
 document.getElementById('copy-note-btn').addEventListener('click', () => {
-  if (!changingFile && !pendingSave) void saveFile(true);
+  if (!changingFile && !pendingSave) void saveFile({ copy: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -1358,7 +2769,8 @@ for (const [control, sheet] of [
 // Clicking the dimmed area outside a drawer closes it.
 for (const id of [
   'appearance-sheet', 'shortcuts-sheet', 'markdown-sheet',
-  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet', 'folder-sheet'
+  'unsaved-sheet', 'save-sheet', 'rename-sheet', 'icloud-sheet', 'move-sheet', 'folder-sheet',
+  'times-sheet', 'parts-sheet', 'steps-sheet'
 ]) {
   const dialog = document.getElementById(id);
   dialog.addEventListener('click', event => {
@@ -1450,7 +2862,24 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (document.querySelector?.('dialog[open]')) return;
-  if (musicView === 'cue' && !cueActions.hidden && !e.defaultPrevented
+  if (e.defaultPrevented) return;
+  if (!songViewMenu.hidden) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dismissSongMenu(true);
+    }
+    if (e.key !== 'Tab') return;
+  }
+  if (e.key === 'Escape' && songPanel) {
+    e.preventDefault();
+    if (menuBtn.getAttribute('aria-expanded') === 'true') {
+      dropdownMenu.classList.remove('show');
+      menuBtn.setAttribute('aria-expanded', 'false');
+      songViewButton.focus();
+    } else leaveSongPanel();
+    return;
+  }
+  if (musicView === 'cue' && !songPanel && !cueActions.hidden
     && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing) {
     const previous = e.ctrlKey ? e.key === 'f' : ['ArrowUp', 'ArrowLeft'].includes(e.key);
     const next = e.ctrlKey ? e.key === 'g' : ['ArrowDown', 'ArrowRight'].includes(e.key);
@@ -1468,8 +2897,7 @@ document.addEventListener('keydown', async (e) => {
     }
     if (e.key === 'e' && library.hidden) {
       e.preventDefault();
-      (musicEnabled ? (musicView ? editModeBtn : songModeBtn)
-        : (isPreview ? editModeBtn : previewModeBtn)).click();
+      chooseLyricView(!songPanel && isPreview ? '' : 'preview');
     }
     if (e.key === '[' && library.hidden) {
       e.preventDefault();
@@ -1488,7 +2916,7 @@ document.addEventListener('keydown', async (e) => {
   // Cmd+S / Ctrl+S - Save
   if ((e.metaKey || e.ctrlKey) && e.key === 's') {
     e.preventDefault();
-    if (library.hidden && !changingFile) await saveFile();
+    if (library.hidden && !changingFile) await saveFile({ checkpoint: true });
   }
   // Cmd+N / Ctrl+N - New
   if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
@@ -1522,13 +2950,19 @@ async function requestQuit() {
   if (changingFile) return;
   changingFile = true;
   try {
-    if (await confirmReplace(true)) await window.padAPI.quitApp();
+    if (!await confirmReplace(true)) return;
+    if (songTiming) await pauseSong();
+    await window.padAPI.quitApp();
   } finally {
     changingFile = false;
   }
 }
 
 window.padAPI.onQuitRequest(requestQuit);
+if (window.padAPI.onOpenDocument) {
+  const openDocument = () => openFile(window.padAPI.takeOpenedFile);
+  void window.padAPI.onOpenDocument(openDocument).then(openDocument);
+}
 
 // ---------------------------------------------------------------------------
 // Init

@@ -15,6 +15,9 @@
   },
   "bundle": {
     "active": true,
+    "fileAssociations": [
+      { "ext": ["md", "markdown"], "name": "Markdown note", "role": "Editor", "rank": "Alternate" }
+    ],
     "targets": [
       "app"
     ],
