@@ -694,7 +694,7 @@ let workspaceSaving = null;
 let beforeSongSets = '';
 let beforeHistory = '';
 let workspaceError = '';
-let comparingCheckpoint = false;
+let checkpointComparison = '';
 let mixOpenOnly = false;
 
 function syncSongHeader() {
@@ -735,7 +735,7 @@ function showSongPanel(view) {
   if (view === 'Mix Notes') beforeHistory = '';
   songPanel = view;
   checkpointPreview = null;
-  comparingCheckpoint = false;
+  checkpointComparison = '';
   songPage.hidden = false;
   editor.hidden = preview.hidden = musicReader.hidden = lyricCommands.hidden = true;
   renderSongPage();
@@ -763,12 +763,12 @@ function renderSongPage() {
   }
   const checkpoints = songCheckpoints();
   if (checkpointPreview) {
-    renderCheckpoint(checkpointPreview);
+    renderCheckpoint(checkpointPreview, checkpoints);
   } else if (checkpoints.length) {
     for (const snapshot of [...checkpoints].reverse()) {
       const row = songAction(snapshot.name, () => {
         checkpointPreview = snapshot;
-        comparingCheckpoint = false;
+        checkpointComparison = '';
         renderSongPage();
         syncSongHeader();
         songPage.focus({ preventScroll: true });
@@ -796,8 +796,8 @@ function songMessage(text) {
 }
 
 function leaveSongPanel() {
-  if (comparingCheckpoint) {
-    comparingCheckpoint = false;
+  if (checkpointComparison) {
+    checkpointComparison = '';
     renderSongPage();
     songPage.focus({ preventScroll: true });
     return;
@@ -1135,22 +1135,37 @@ function nameCheckpoint(mix, draft = null) {
   input.focus();
 }
 
-function renderCheckpoint(snapshot) {
+function renderCheckpoint(snapshot, checkpoints) {
+  const index = checkpoints.findIndex(item => item === snapshot || (snapshot.id && item.id === snapshot.id));
+  const previous = index > 0 && checkpoints.slice(0, index).findLast(item =>
+    !item.recovery && item.lyrics !== snapshot.lyrics);
+  const compareWith = (label, mode) => songAction(label, () => {
+    checkpointComparison = mode;
+    renderSongPage();
+    songPage.focus({ preventScroll: true });
+  });
   const heading = document.createElement('h2');
   heading.textContent = snapshot.name;
-  songPage.append(heading, songMessage(comparingCheckpoint ? 'Saved checkpoint → Current draft'
-    : 'Saved checkpoint · Read only'));
-  if (comparingCheckpoint) {
-    renderCheckpointDiff(snapshot);
+  songPage.append(heading);
+  if (checkpointComparison === 'previous' && previous) {
+    songPage.append(songMessage('Previous save → This save'));
+    renderCheckpointDiff(previous.lyrics, snapshot.lyrics);
+    return;
+  }
+  if (checkpointComparison === 'live') {
+    songPage.append(songMessage('Saved checkpoint → Current draft'));
+    if (snapshot.lyrics === editor.value) {
+      songPage.append(songMessage('The current draft matches this save.'));
+      if (previous) songPage.append(compareWith('Compare with previous save', 'previous'));
+    }
+    renderCheckpointDiff(snapshot.lyrics, editor.value, true);
     return;
   }
   const lyrics = document.createElement('pre');
   lyrics.textContent = snapshot.lyrics;
-  songPage.append(lyrics, songAction('Compare with live lyrics', () => {
-    comparingCheckpoint = true;
-    renderSongPage();
-    songPage.focus({ preventScroll: true });
-  }));
+  songPage.append(songMessage('Saved checkpoint · Read only'), lyrics);
+  if (previous) songPage.append(compareWith('Compare with previous save', 'previous'));
+  songPage.append(compareWith('Compare with live lyrics', 'live'));
   if (snapshot.entries) {
     const mixHeading = document.createElement('h3');
     mixHeading.textContent = 'Saved Mix Notes';
@@ -1309,9 +1324,8 @@ function checkpointSections(source) {
   return { counts, sections };
 }
 
-function renderCheckpointDiff(snapshot) {
-  const source = editor.value;
-  const saved = checkpointSections(snapshot.lyrics);
+function renderCheckpointDiff(previous, source, canRestore = false) {
+  const saved = checkpointSections(previous);
   const live = checkpointSections(source);
   for (const key of new Set([...saved.sections.keys(), ...live.sections.keys()])) {
     const before = saved.sections.get(key);
@@ -1331,11 +1345,13 @@ function renderCheckpointDiff(snapshot) {
       row.textContent = `${sign}  ${line}`;
       section.append(row);
     }
-    if (diff.length && before && after && draftCount === savedCount) {
-      section.append(songAction(`Restore ${label}…`,
-        () => confirmSectionRestore(label, before, after, source)));
-    } else if (diff.length) {
-      section.append(songMessage('Match the section headings before restoring this section.'));
+    if (diff.length && canRestore) {
+      if (before && after && draftCount === savedCount) {
+        section.append(songAction(`Restore ${label}…`,
+          () => confirmSectionRestore(label, before, after, source)));
+      } else {
+        section.append(songMessage('Match the section headings before restoring this section.'));
+      }
     }
     songPage.append(section);
   }
@@ -1380,7 +1396,7 @@ function confirmSectionRestore(label, before, after, source) {
       if (!await window.padAPI.saveFile(path, next, undefined, undefined, diskContent)) return;
       editor.value = diskContent = next;
       hasUnsavedChanges = false;
-      comparingCheckpoint = false;
+      checkpointComparison = '';
       checkpointPreview = null;
       updateStatus();
       renderSongPage();

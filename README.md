@@ -55,9 +55,11 @@ The current view label opens the song menu.
 - Press **⌘S** or choose **Save now** to record the current lyrics in **History**.
   Autosave writes the draft as you work. Repeated saves of identical lyrics
   skip the duplicate History entry.
-- In **History**, open a saved version and select **Compare with live lyrics**.
-  To bring back a matching section, select **Restore** for that section and
-  confirm. PhantomPad records a recovery version of your draft first.
+- In **History**, open a saved version and select **Compare with previous save**
+  to see what changed when you saved. Use **Compare with live lyrics** to
+  compare against the current draft. To bring back a matching section, select
+  **Restore** for that section and confirm. PhantomPad records a recovery
+  version of your draft first.
 - Put alternate lines and ideas under `## Archive` in Lyrics. **Song archive**
   shows those lines on their own. **Song sheet** and **Cue** skip them.
 

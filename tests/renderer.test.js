@@ -792,8 +792,15 @@ test('explicit song saves commit changed lyrics even during autosave', async () 
   assert.equal(workspace.checkpoints.length, 2);
   await pad.click('song-view');
   pad.element('song-view-menu').children.find(item => item.textContent === 'History').click();
-  pad.element('song-page').children[0].click();
-  assert.ok(pad.element('song-page').children.some(item => item.textContent === '## Hook\nThird line'));
+  const page = pad.element('song-page');
+  page.children[0].click();
+  assert.ok(page.children.some(item => item.textContent === '## Hook\nThird line'));
+  page.children.find(item => item.textContent === 'Compare with live lyrics').click();
+  assert.ok(page.children.some(item => item.textContent === 'The current draft matches this save.'));
+  page.children.find(item => item.textContent === 'Compare with previous save').click();
+  assert.ok(page.children.some(item => item.textContent === 'Previous save → This save'));
+  const hook = page.children.find(item => item.firstElementChild?.textContent === 'Hook');
+  assert.deepEqual(hook.children.map(item => item.textContent), ['Hook', '−  Second line', '+  Third line']);
 });
 
 test('Music Mode keeps lyric History without a linked Ableton project', async () => {
