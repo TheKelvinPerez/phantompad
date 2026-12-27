@@ -295,7 +295,7 @@ test('Copy to Notes suggests the heading and saves into the chosen folder', asyn
   await new Promise(resolve => setImmediate(resolve));
   h.answerSheet({ folder: 'Work' });
   h.edit('# Project notes\nFirst draft');
-  await h.run('saveFile(true)');
+  await h.run('saveFile({ copy: true })');
   assert.equal(h.element('note-name').value, 'Project notes');
   assert.deepEqual(writes, [[null, '# Project notes\nFirst draft', 'Project notes.md',
     'Work/Project notes.md']]);
@@ -743,6 +743,76 @@ test('compact song History previews a checkpoint and returns to the live lyric d
   assert.equal(pad.element('song-clock').getAttribute('aria-expanded'), 'true');
 });
 
+test('song Lyrics can switch between Markdown Preview and the editable draft', async () => {
+  const pad = songPad({
+    note: { songWorkspace: { id: '01', title: 'Track', sets: [], checkpoints: [] } },
+    renderMarkdown: async text => `<h2>${text.slice(3)}</h2>`
+  });
+  await pad.open();
+  pad.edit('## Hook');
+  await pad.click('song-view');
+  await pad.element('song-view-menu').children.find(item => item.textContent === 'Preview').click();
+  assert.equal(pad.element('song-view').textContent, 'Preview');
+  assert.equal(pad.element('preview').hidden, false);
+  assert.equal(pad.element('preview').innerHTML, '<h2>Hook</h2>');
+  await pad.documentHandlers.keydown({ key: 'e', metaKey: true, preventDefault() {} });
+  assert.equal(pad.element('song-view').textContent, 'Lyrics');
+  assert.equal(pad.element('editor').hidden, false);
+  assert.equal(pad.element('editor').value, '## Hook');
+});
+
+test('explicit song saves commit changed lyrics even during autosave', async () => {
+  const workspace = { id: '01', title: 'Track', sets: [], checkpoints: [] };
+  let finishAutosave;
+  let disk;
+  const pad = songPad({
+    note: { songWorkspace: workspace },
+    saveFile: async (path, text) => {
+      if (!disk) await new Promise(resolve => { finishAutosave = resolve; });
+      disk = text;
+      return path;
+    },
+    saveSongWorkspace: async next => Object.assign(workspace, next)
+  });
+  await pad.open();
+  pad.edit('## Hook\nFirst line');
+  const autosave = pad.tick();
+  assert.equal(workspace.checkpoints.length, 0);
+  pad.edit('## Hook\nSecond line');
+  const save = pad.documentHandlers.keydown({ key: 's', metaKey: true, preventDefault() {} });
+  pad.edit('## Hook\nThird line');
+  finishAutosave();
+  await Promise.all([autosave, save]);
+  assert.equal(disk, '## Hook\nSecond line');
+  assert.deepEqual(Array.from(workspace.checkpoints, item => item.lyrics), ['## Hook\nSecond line']);
+  await pad.tick();
+  assert.equal(workspace.checkpoints.length, 1);
+  await pad.click('save-btn');
+  await pad.click('save-btn');
+  assert.equal(workspace.checkpoints.length, 2);
+  await pad.click('song-view');
+  pad.element('song-view-menu').children.find(item => item.textContent === 'History').click();
+  pad.element('song-page').children[0].click();
+  assert.ok(pad.element('song-page').children.some(item => item.textContent === '## Hook\nThird line'));
+});
+
+test('Music Mode keeps lyric History without a linked Ableton project', async () => {
+  const preferences = new Map();
+  const pad = songPad({ preferences });
+  await pad.run('openFile()');
+  pad.edit('## Hook\nSaved before linking');
+  await pad.click('save-btn');
+
+  const reopened = songPad({ preferences });
+  await reopened.run('openFile()');
+  assert.equal(reopened.element('song-toolbar').hidden, false);
+  await reopened.click('song-view');
+  reopened.element('song-view-menu').children.find(item => item.textContent === 'History').click();
+  const page = reopened.element('song-page');
+  page.children[0].click();
+  assert.ok(page.children.some(item => item.textContent === '## Hook\nSaved before linking'));
+});
+
 test('a linked mix preserves checkpoint lyrics and completed tasks while the live Hook can be restored', async () => {
   let disk = '# Song\n\n## Hook\nOld line\n\n## Verse 1\nKeep me\n';
   let workspace = {
@@ -812,6 +882,7 @@ test('a linked mix preserves checkpoint lyrics and completed tasks while the liv
   const toggle = checkbox.handlers.change();
   act(page.firstElementChild, 'Open only');
   assert.equal(page.children.find(row => row.className === 'mix-entry').children[0].disabled, true);
+  await Promise.resolve();
   finishToggle();
   await toggle;
   assert.equal(page.children.some(row => row.className === 'mix-entry'), false);

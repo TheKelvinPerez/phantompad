@@ -48,8 +48,12 @@ starter. Run `music-project open-song <ID>` to open its Beat and PhantomPad
 note. Use `--note-only` to open the note by itself. An installed build with
 document opening support is required for the launcher handoff.
 
-The current view label opens the song menu. Choose **Rename song…**, **History**,
-or **Mix Notes** there. The set button links or opens local Ableton sets and
+The current view label opens the song menu. Choose **Preview** to read the
+rendered Markdown or press **⌘E** to switch between Lyrics and Preview.
+Use **⌘S** or **Save now** to record the current lyrics in **History**.
+Autosave writes the draft as you work. Saving identical lyrics again skips the
+duplicate History entry. If you use Music Mode without a linked Ableton project,
+History is stored on this Mac. The set button links or opens local Ableton sets and
 keeps the same note across versions. **Show song steps** adds the compact timer.
 Click the countdown to show the full steps and controls.
 
